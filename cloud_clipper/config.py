@@ -1,0 +1,72 @@
+"""Configuration for the cloud clipping automation pipeline."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+
+
+def _split_csv(value: str, default: list[str]) -> list[str]:
+    if not value.strip():
+        return default
+    return [item.strip().lower() for item in value.split(",") if item.strip()]
+
+
+@dataclass(frozen=True)
+class Config:
+    # Niche & cadence
+    niche_keywords: list[str] = field(
+        default_factory=lambda: _split_csv(
+            os.getenv("NICHE_KEYWORDS", ""),
+            [
+                "tech",
+                "ai",
+                "artificial intelligence",
+                "software",
+                "coding",
+                "startup",
+                "saas",
+                "developer",
+                "llm",
+                "gpt",
+                "crypto",
+                "finance",
+                "business",
+                "podcast",
+            ],
+        )
+    )
+    max_posts_per_day: int = int(os.getenv("MAX_POSTS_PER_DAY", "2"))
+    min_clip_seconds: int = int(os.getenv("MIN_CLIP_SECONDS", "30"))
+    max_clip_seconds: int = int(os.getenv("MAX_CLIP_SECONDS", "60"))
+    max_source_duration_seconds: int = int(os.getenv("MAX_SOURCE_DURATION_SECONDS", "7200"))
+
+    # State & working paths
+    state_path: str = os.getenv("STATE_PATH", "data/state.json")
+    work_dir: str = os.getenv("WORK_DIR", "/tmp/cloud_clipper")
+
+    # Content Rewards
+    content_rewards_base_url: str = os.getenv(
+        "CONTENT_REWARDS_BASE_URL", "https://contentrewards.com"
+    ).rstrip("/")
+    content_rewards_cookie: str = os.getenv("CONTENT_REWARDS_COOKIE", "")
+    content_rewards_bearer: str = os.getenv("CONTENT_REWARDS_BEARER", "")
+
+    # AI APIs (free tiers)
+    groq_api_key: str = os.getenv("GROQ_API_KEY", "")
+    gemini_api_key: str = os.getenv("GEMINI_API_KEY", "")
+
+    # GitHub Releases temporary hosting (auto-populated in GitHub Actions)
+    github_repository: str = os.getenv("GITHUB_REPOSITORY", "")
+    github_token: str = os.getenv("GITHUB_TOKEN", "")
+
+    # Instagram Graph API
+    ig_user_id: str = os.getenv("IG_USER_ID", "")
+    ig_access_token: str = os.getenv("IG_ACCESS_TOKEN", "")
+    ig_graph_version: str = os.getenv("IG_GRAPH_VERSION", "v21.0")
+
+    # Notifications
+    discord_webhook_url: str = os.getenv("DISCORD_WEBHOOK_URL", "")
+
+    # Execution mode
+    dry_run: bool = os.getenv("DRY_RUN", "false").lower() in ("1", "true", "yes")

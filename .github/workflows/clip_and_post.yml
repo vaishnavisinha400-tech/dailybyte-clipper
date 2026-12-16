@@ -1,0 +1,70 @@
+name: Cloud Clip & Post (@thedailybyte__)
+
+on:
+  schedule:
+    # Twice daily: 08:30 UTC (14:00 IST) and 17:30 UTC (23:00 IST)
+    - cron: "30 8,17 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Discover campaigns without rendering or posting"
+        required: false
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
+
+permissions:
+  contents: write
+
+jobs:
+  clip-and-post:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: "requirements-cloud.txt"
+
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-dejavu-core
+
+      - name: Install Python dependencies
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements-cloud.txt
+
+      - name: Run Cloud Clipper Pipeline
+        env:
+          CONTENT_REWARDS_BASE_URL: https://contentrewards.com
+          CONTENT_REWARDS_COOKIE: ${{ secrets.CONTENT_REWARDS_COOKIE }}
+          CONTENT_REWARDS_BEARER: ${{ secrets.CONTENT_REWARDS_BEARER }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          DRY_RUN: ${{ inputs.dry_run || 'false' }}
+        run: python -m cloud_clipper.main
+
+      - name: Commit updated state
+        if: ${{ inputs.dry_run != 'true' }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add data/state.json
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: update cloud clipper state [skip ci]"
+            git push
+          fi
