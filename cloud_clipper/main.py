@@ -9,7 +9,11 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from cloud_clipper.ai_analyzer import select_viral_clip, transcribe_with_groq
+from cloud_clipper.ai_analyzer import (
+    _determine_niche_category,
+    select_viral_clip,
+    transcribe_with_groq,
+)
 from cloud_clipper.config import Config
 from cloud_clipper.content_rewards import (
     ContentRewardsClient,
@@ -34,7 +38,16 @@ def run_pipeline(config: Config) -> int:
     notifier = DiscordNotifier(config.discord_webhook_url)
     state = PipelineState.load(config.state_path)
 
-    if state.posts_today() >= config.max_posts_per_day:
+    posts_today = state.posts_today()
+    logger.info(
+        "Pipeline start: dry_run=%s, posts_today=%d, daily_limit=%d, niche_keywords=%d",
+        config.dry_run,
+        posts_today,
+        config.max_posts_per_day,
+        len(config.niche_keywords),
+    )
+
+    if posts_today >= config.max_posts_per_day:
         logger.info(
             "Daily limit reached (%d/%d posts today). Skipping.",
             state.posts_today(),
@@ -62,13 +75,14 @@ def run_pipeline(config: Config) -> int:
 
     if not campaigns:
         msg = (
-            "No active Tech/AI/Business campaigns with remaining budget found on "
-            "Content Rewards. Skipping post to keep @thedailybyte__ on-niche."
+            "No active Instagram campaigns matched configured niches with remaining budget "
+            "and source URLs on Content Rewards. Skipping post."
         )
         logger.info(msg)
-        notifier.notify_warning("No Matching Tech/AI Campaigns", msg)
+        notifier.notify_warning("No Matching Campaigns", msg)
         return 0
 
+    logger.info("Evaluating %d ranked matching campaigns for unprocessed source videos", len(campaigns))
     selected_campaign = None
     selected_source_url = None
     for camp in campaigns:
@@ -76,17 +90,20 @@ def run_pipeline(config: Config) -> int:
             try:
                 vid_id, _ = resolve_latest_video_url(src_url)
             except Exception as exc:
-                logger.warning("Could not inspect %s: %s", src_url, exc)
+                logger.warning("Could not resolve campaign source %s: %s", src_url, exc)
                 continue
-            if not state.has_processed_source(vid_id):
-                selected_campaign = camp
-                selected_source_url = src_url
-                break
+            if state.has_processed_source(vid_id):
+                logger.info("Skipping already-processed source %s for campaign %s", vid_id, camp.id)
+                continue
+            logger.info("Selected campaign %s (%s) source %s", camp.id, camp.title, vid_id)
+            selected_campaign = camp
+            selected_source_url = src_url
+            break
         if selected_campaign:
             break
 
     if not selected_campaign or not selected_source_url:
-        msg = "All source videos from active Tech/AI campaigns have already been clipped."
+        msg = "No unprocessed source videos could be resolved from matching active campaigns."
         logger.info(msg)
         notifier.notify_warning("No New Source Videos", msg)
         return 0
@@ -94,12 +111,18 @@ def run_pipeline(config: Config) -> int:
     work_dir = Path(config.work_dir)
     if config.dry_run:
         logger.info(
-            "[DRY RUN] Would clip %s for campaign '%s' (%s)",
+            "[DRY RUN] Would process %s for campaign '%s' (%s); no download, render, publish, submission, or state mutation performed",
             selected_source_url,
             selected_campaign.title,
             selected_campaign.rpm_label,
         )
         return 0
+
+    niche_category = _determine_niche_category(
+        selected_campaign.required_hashtags,
+        [*selected_campaign.niche_tags, selected_campaign.title, selected_campaign.description],
+    )
+    logger.info("Campaign category for clip selection: %s", niche_category)
 
     downloaded = download_source(
         selected_source_url,
@@ -107,7 +130,9 @@ def run_pipeline(config: Config) -> int:
         max_duration_seconds=config.max_source_duration_seconds,
     )
 
+    logger.info("Source downloaded: %s (%s)", downloaded.title, downloaded.source_id)
     words = transcribe_with_groq(downloaded.audio_path, config.groq_api_key)
+
     plan = select_viral_clip(
         words,
         source_title=downloaded.title,
@@ -116,9 +141,11 @@ def run_pipeline(config: Config) -> int:
         max_sec=config.max_clip_seconds,
         gemini_api_key=config.gemini_api_key,
         groq_api_key=config.groq_api_key,
+        niche_category=niche_category,
     )
 
     reel_path = work_dir / f"reel_{downloaded.source_id}_{uuid.uuid4().hex[:6]}.mp4"
+    logger.info("Rendering selected clip (%s) to %s", niche_category, reel_path)
     render_vertical_reel(
         downloaded.video_path,
         plan,
@@ -132,6 +159,7 @@ def run_pipeline(config: Config) -> int:
     )
     tag_name = f"temp-reel-{downloaded.source_id}-{uuid.uuid4().hex[:6]}"
     public_video_url, release_id, _ = storage.upload_mp4(reel_path, tag_name)
+    logger.info("Temporary Reel hosted in GitHub Release %s", tag_name)
 
     publisher = InstagramPublisher(
         ig_user_id=config.ig_user_id,
@@ -139,6 +167,7 @@ def run_pipeline(config: Config) -> int:
         graph_version=config.ig_graph_version,
     )
     try:
+        logger.info("Publishing Reel to Instagram")
         reel_permalink = publisher.publish_reel(
             video_url=public_video_url,
             caption=plan.instagram_caption,
@@ -151,6 +180,7 @@ def run_pipeline(config: Config) -> int:
 
     submitted = False
     try:
+        logger.info("Submitting published Reel to campaign %s", selected_campaign.id)
         submitted = cr_client.submit_clip(selected_campaign.id, reel_permalink)
     except (SessionExpiredError, ManualCheckRequiredError) as exc:
         notifier.notify_error(

@@ -19,20 +19,26 @@ class Config:
         default_factory=lambda: _split_csv(
             os.getenv("NICHE_KEYWORDS", ""),
             [
-                "tech",
-                "ai",
-                "artificial intelligence",
-                "software",
-                "coding",
-                "startup",
-                "saas",
-                "developer",
-                "llm",
-                "gpt",
-                "crypto",
-                "finance",
-                "business",
-                "podcast",
+                # 1. Creator, Streamer & Growing YouTuber Clipping
+                "ishowspeed", "tjr", "streamer", "streamers", "clipping", "clips",
+                "creator", "creators", "youtuber", "youtubers", "vlog", "irl",
+                "podcast", "highlight", "highlights",
+                # 2. Paid Movie Clip & Caption Campaigns
+                "movie", "movies", "film", "films", "cinema", "trailer", "trailers",
+                "captions", "caption", "captioning", "subtitle", "subtitles", "edit", "edits",
+                "show", "shows", "series", "anime", "entertainment",
+                # 3. Brand Promotions
+                "brand", "brands", "brand promotion", "sponsored", "sponsor",
+                "sponsorship", "sponsorships", "promo", "promos", "promotion", "promotions", "campaign", "product",
+                "launch", "review", "ad", "ads",
+                # 4. Streaming Platforms, Gamers & Gaming Promotions
+                "gaming", "gamer", "gamers", "game", "games", "gameplay",
+                "esports", "twitch", "youtube gaming", "kick", "streaming",
+                "live", "livestream", "live streaming", "console", "pc gaming",
+                # Existing terms (preserved)
+                "tech", "ai", "artificial intelligence", "software", "coding",
+                "startup", "saas", "developer", "llm", "gpt", "crypto",
+                "finance", "business", "podcast",
             ],
         )
     )

@@ -3,8 +3,14 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
-from cloud_clipper.ai_analyzer import WordTiming, format_transcript_chunks
+from cloud_clipper.ai_analyzer import (
+    WordTiming,
+    _determine_niche_category,
+    format_transcript_chunks,
+    select_viral_clip,
+)
 from cloud_clipper.content_rewards import (
     Campaign,
     accepts_instagram,
@@ -76,6 +82,68 @@ def test_niche_filter_and_ranking() -> None:
     ]
     ranked = rank_campaigns(matched)
     assert [c.id for c in ranked] == ["2", "1"]
+
+
+def test_campaign_category_detection_covers_all_expansion_niches() -> None:
+    cases = [
+        (["#IShowSpeed"], [], "creator_streamer"),
+        (["#IShowSpeed", "#Clips"], [], "creator_streamer"),
+        (["#MovieClips", "captioning"], [], "movie_paid"),
+        (["#Sponsored", "product review"], [], "brand_promo"),
+        (["#YouTubeGaming", "esports"], [], "gaming_streaming"),
+        ([], ["Streaming Platforms & Gamers"], "gaming_streaming"),
+        ([], [], "tech_ai"),
+    ]
+    for hashtags, tags, expected in cases:
+        assert _determine_niche_category(hashtags, tags) == expected
+
+
+def test_niche_matching_uses_whole_terms_and_phrases() -> None:
+    campaign = Campaign(
+        id="1",
+        title="Brand sponsorship for gaming highlights",
+        description="Paid movie captioning campaign",
+        niche_tags=["YouTube Gaming"],
+        rpm_usd=1.0,
+        remaining_budget_usd=100,
+    )
+    assert matches_niche(campaign, ["sponsorship", "movie captioning"])
+    assert not matches_niche(campaign, ["ad"])
+
+
+def test_select_viral_clip_includes_transcript_and_niche_prompt(monkeypatch) -> None:
+    prompts = []
+
+    class FakeClient:
+        def __init__(self, *, api_key):
+            assert api_key == "test-key"
+            self.models = SimpleNamespace(generate_content=self.generate_content)
+
+        def generate_content(self, *, model, contents):
+            prompts.append(contents)
+            return SimpleNamespace(
+                text='{"start_sec": 1, "end_sec": 35, "hook_title": "Movie Moment", "instagram_caption": "Watch this"}'
+            )
+
+    import google
+
+    monkeypatch.setattr(google, "genai", SimpleNamespace(Client=FakeClient), raising=False)
+    words = [WordTiming("A", 0.0, 0.5), WordTiming("memorable", 1.0, 1.5)]
+    plan = select_viral_clip(
+        words,
+        source_title="Movie trailer",
+        required_hashtags=["#MovieClips"],
+        min_sec=30,
+        max_sec=60,
+        gemini_api_key="test-key",
+        niche_category="movie_paid",
+    )
+    assert "Movie/Entertainment" in prompts[0]
+    assert "[0.0s] A memorable" in prompts[0]
+    assert plan.start_sec == 1
+    assert plan.end_sec == 35
+    assert "#MovieClips" in plan.instagram_caption
+    assert [word.word for word in plan.words] == ["memorable"]
 
 
 def test_transcript_chunks_and_ass_subtitles(tmp_path: Path) -> None:

@@ -32,6 +32,7 @@ def transcribe_with_groq(audio_path: Path, groq_api_key: str) -> list[WordTiming
     """Transcribe audio using Groq's free-tier Whisper with word-level timestamps."""
     from groq import Groq
 
+    logger.info("Transcribing audio file %s", audio_path.name)
     client = Groq(api_key=groq_api_key)
     with audio_path.open("rb") as f:
         resp = client.audio.transcriptions.create(
@@ -49,6 +50,7 @@ def transcribe_with_groq(audio_path: Path, groq_api_key: str) -> list[WordTiming
         e = item.get("end") if isinstance(item, dict) else getattr(item, "end", 0.0)
         if w and str(w).strip():
             words.append(WordTiming(word=str(w).strip(), start=float(s), end=float(e)))
+    logger.info("Transcription complete: %d timed words", len(words))
     return words
 
 
@@ -78,6 +80,91 @@ def _extract_json(text: str) -> dict[str, Any]:
     return json.loads(match.group(0))
 
 
+NICHOES = {
+    "creator_streamer": "Creator, Streamer & Growing YouTuber",
+    "movie_paid": "Paid Movie Clip & Caption",
+    "brand_promo": "Brand Promotions",
+    "gaming_streaming": "Streaming Platforms, Gamers & Gaming",
+}
+
+_CATEGORY_KEYWORDS = {
+    "creator_streamer": {
+        "ishowspeed", "ishow speed", "i show speed", "tjr", "streamer", "streamers", "clipping", "clip", "clips",
+        "creator", "creators", "youtuber", "youtubers", "vlog", "vlogs", "irl",
+        "podcast", "podcasts", "highlight", "highlights",
+    },
+    "movie_paid": {
+        "movie", "movies", "film", "films", "cinema", "trailer", "trailers",
+        "caption", "captions", "captioning", "subtitle", "subtitles", "edit", "edits",
+        "show", "shows", "series", "anime", "entertainment",
+    },
+    "brand_promo": {
+        "brand", "brands", "brand promotion", "brand promotions", "sponsored", "sponsor",
+        "sponsorship", "sponsorships", "promo", "promos", "promotion", "promotions",
+        "campaign", "campaigns", "product", "products", "launch", "launches", "review",
+        "reviews", "ad", "ads",
+    },
+    "gaming_streaming": {
+        "gaming", "gamer", "gamers", "game", "games", "gameplay", "esports", "twitch",
+        "youtube gaming", "kick", "streaming", "live", "livestream", "live streaming",
+        "console", "pc gaming",
+    },
+}
+
+
+def _normalize_category_text(value: str) -> str:
+    """Normalize hashtags and punctuation while retaining phrase boundaries."""
+    value = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", value)
+    return re.sub(r"[^a-z0-9]+", " ", value.lower()).strip()
+
+
+def _determine_niche_category(
+    required_hashtags: list[str], campaign_niche_tags: list[str] | None = None
+) -> str:
+    """Determine a clip prompt category from campaign tags, hashtags, and title text."""
+    text = _normalize_category_text(" ".join(
+        str(value)
+        for value in [*(required_hashtags or []), *(campaign_niche_tags or [])]
+        if value
+    ))
+    padded_text = f" {text} "
+    # Resolve specific campaign types before generic creator/clip terminology.
+    category_order = ("movie_paid", "brand_promo", "gaming_streaming", "creator_streamer")
+    for category in category_order:
+        for keyword in _CATEGORY_KEYWORDS[category]:
+            normalized_keyword = _normalize_category_text(keyword)
+            if f" {normalized_keyword} " in padded_text:
+                return category
+    return "tech_ai"
+
+
+def _build_prompt_niche_instruction(
+    category: str, source_title: str, min_sec: int, max_sec: int
+) -> str:
+    """Build the niche-specific selection instruction segment."""
+    instructions = {
+        "creator_streamer": """Creator/Streamer Clipping Instagram Reels. Select a funny, dramatic, or highlight-worthy creator moment with a strong personality or reaction hook in the first 3 seconds. Favor punchiness and shareability, with clear speech suitable for captions.""",
+        "movie_paid": """Movie/Entertainment Instagram Reels. Select a memorable quote, cliffhanger, or iconic scene that starts strongly, is emotionally resonant or discussion-worthy, and has clear dialogue suitable for captions.""",
+        "brand_promo": """Brand Promotion Instagram Reels. Select a clear product feature, benefit, or brand message near the start. Highlight the compelling value proposition and call to action, and ensure the product or brand is referenced.""",
+        "gaming_streaming": """Gaming/Streaming Instagram Reels. Select an exciting gameplay moment, clutch play, bug, or funny gamer reaction with a strong opening. Include recognizable game-specific context.""",
+        "tech_ai": """Tech & AI News Instagram Reels. Select a strong curiosity, contrarian, or breaking-tech hook in the first 3 seconds and a complete, punchy point or story for a Tech / AI / Startup audience.""",
+    }
+    category_instruction = instructions.get(category, instructions["tech_ai"])
+    title = source_title.replace("\n", " ").strip()
+    return f"""You are a viral short-form video editor for @thedailybyte__. Focus: {category_instruction}
+Source video title: {title}
+
+Pick the SINGLE best contiguous segment between {min_sec} and {max_sec} seconds long.
+Return ONLY valid JSON with these exact keys:
+{{
+  "start_sec": <float>,
+  "end_sec": <float>,
+  "hook_title": "<3 to 7 word punchy title for top banner>",
+  "instagram_caption": "<2 short engaging lines + CTA + relevant hashtags>"
+}}
+"""
+
+
 def select_viral_clip(
     words: list[WordTiming],
     *,
@@ -87,35 +174,29 @@ def select_viral_clip(
     max_sec: int,
     gemini_api_key: str = "",
     groq_api_key: str = "",
+    niche_category: str = "tech_ai",
 ) -> ClipPlan:
-    """Pick the strongest 30-60s tech/AI hook moment and write hook + IG caption."""
+    """Select a niche-appropriate clip and prepare its caption and timed words."""
     transcript_text = format_transcript_chunks(words)
     if not transcript_text:
         raise ValueError("Empty transcript; cannot select a clip.")
 
     hashtags_str = " ".join(
-        h if h.startswith("#") else f"#{h}" for h in required_hashtags
+        tag if tag.startswith("#") else f"#{tag.lstrip('#')}"
+        for tag in required_hashtags
+        if tag and tag.strip()
     )
-    prompt = f"""You are a viral short-form video editor for @thedailybyte__ (Tech & AI News Instagram Reels).
-Source video title: {source_title}
+    prompt = _build_prompt_niche_instruction(
+        niche_category, source_title, min_sec, max_sec
+    ) + f"\nTranscript:\n{transcript_text[:28000]}\n"
 
-Pick the SINGLE best contiguous segment between {min_sec} and {max_sec} seconds long that:
-1. Starts with a strong curiosity/contrarian/breaking-tech hook in the first 3 seconds.
-2. Tells a complete, punchy point or story.
-3. Fits a Tech / AI / Startup audience.
-
-Return ONLY valid JSON with these exact keys:
-{{
-  "start_sec": <float>,
-  "end_sec": <float>,
-  "hook_title": "<3 to 7 word punchy uppercase title for top banner>",
-  "instagram_caption": "<2 short engaging lines + CTA + relevant tech hashtags>"
-}}
-
-Transcript:
-{transcript_text[:28000]}
-"""
-
+    logger.info(
+        "Selecting %d-%d second clip for category '%s' from %d transcript words",
+        min_sec,
+        max_sec,
+        niche_category,
+        len(words),
+    )
     raw_text = ""
     if gemini_api_key:
         from google import genai
@@ -146,6 +227,8 @@ Transcript:
         end_sec = start_sec + min_sec
     if end_sec - start_sec > max_sec:
         end_sec = start_sec + max_sec
+    if end_sec <= start_sec:
+        raise ValueError("Model returned an invalid clip interval.")
 
     caption = str(data.get("instagram_caption", "")).strip()
     if hashtags_str and hashtags_str.lower() not in caption.lower():
@@ -153,18 +236,25 @@ Transcript:
 
     clip_words = [
         WordTiming(
-            word=w.word,
-            start=max(0.0, w.start - start_sec),
-            end=max(0.0, w.end - start_sec),
+            word=word.word,
+            start=max(0.0, word.start - start_sec),
+            end=max(0.0, word.end - start_sec),
         )
-        for w in words
-        if w.end >= start_sec and w.start <= end_sec
+        for word in words
+        if word.end >= start_sec and word.start <= end_sec
     ]
-
+    hook_title = str(data.get("hook_title", "DAILYBYTE HIGHLIGHT")).strip()[:60]
+    logger.info(
+        "Clip selected: %.2fs-%.2fs (%d words), hook=%r",
+        start_sec,
+        end_sec,
+        len(clip_words),
+        hook_title,
+    )
     return ClipPlan(
         start_sec=start_sec,
         end_sec=end_sec,
-        hook_title=str(data.get("hook_title", "TECH BREAKDOWN")).strip()[:60],
+        hook_title=hook_title,
         instagram_caption=caption,
         words=clip_words,
     )

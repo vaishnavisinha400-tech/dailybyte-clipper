@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -38,10 +39,26 @@ class Campaign:
 
 
 def matches_niche(campaign: Campaign, niche_keywords: list[str]) -> bool:
-    haystack = " ".join(
-        [campaign.title, campaign.description, " ".join(campaign.niche_tags)]
-    ).lower()
-    return any(kw.lower() in haystack for kw in niche_keywords)
+    """Match campaign against niche keywords.
+
+    Supports case-insensitive single terms and multi-word phrases, matching only
+    complete normalized terms across title, description, tags, and hashtags.
+    """
+    haystack = re.sub(
+        r"[^a-z0-9]+", " ",
+        " ".join([
+            campaign.title,
+            campaign.description,
+            " ".join(campaign.niche_tags),
+            " ".join(campaign.required_hashtags),
+        ]).lower(),
+    ).strip()
+    padded_haystack = f" {haystack} "
+    return any(
+        keyword
+        and f" {re.sub(r'[^a-z0-9]+', ' ', keyword.lower()).strip()} " in padded_haystack
+        for keyword in niche_keywords
+    )
 
 
 def accepts_instagram(campaign: Campaign) -> bool:
@@ -131,14 +148,14 @@ class ContentRewardsClient:
         ])
 
         last_exc: Exception | None = None
+        last_status: int | None = None
         payload: Any = None
-        tried_urls = []
         for url in endpoints:
-            tried_urls.append(url)
             try:
                 resp = self.session.get(url, timeout=self.timeout)
                 if resp.status_code == 404:
-                    last_exc = RuntimeError(f"Endpoint not found (404): {url}")
+                    last_status = resp.status_code
+                    last_exc = RuntimeError("HTTP 404")
                     continue
                 payload = self._check_response(resp)
                 break
@@ -146,12 +163,18 @@ class ContentRewardsClient:
                 raise
             except requests.RequestException as exc:
                 last_exc = exc
+                last_status = getattr(getattr(exc, "response", None), "status_code", None)
 
         if payload is None:
-            urls_str = ", ".join(tried_urls)
-            raise RuntimeError(
-                f"Could not fetch campaigns from Content Rewards (tried: {urls_str}): {last_exc}"
+            logger.error(
+                "All %d Content Rewards campaign endpoint attempts failed (last HTTP status: %s)",
+                len(endpoints),
+                last_status if last_status is not None else "unavailable",
             )
+            raise RuntimeError(
+                "Could not fetch Content Rewards campaigns after trying configured endpoints. "
+                "Check CONTENT_REWARDS_CAMPAIGNS_ENDPOINT and campaign API availability."
+            ) from last_exc
 
         raw_items = (
             payload
@@ -193,6 +216,7 @@ class ContentRewardsClient:
 
     def find_best_tech_campaigns(self, niche_keywords: list[str]) -> list[Campaign]:
         active = self.fetch_active_campaigns()
+        logger.info("Fetched %d active campaigns", len(active))
         filtered = [
             c
             for c in active
@@ -200,7 +224,13 @@ class ContentRewardsClient:
             and accepts_instagram(c)
             and c.source_urls
         ]
-        return rank_campaigns(filtered)
+        ranked = rank_campaigns(filtered)
+        logger.info(
+            "Campaign filtering: %d/%d matched niche, Instagram, budget, and source requirements",
+            len(ranked),
+            len(active),
+        )
+        return ranked
 
     def submit_clip(self, campaign_id: str, reel_url: str) -> bool:
         url = f"{self.base_url}/api/campaigns/{campaign_id}/submissions"
