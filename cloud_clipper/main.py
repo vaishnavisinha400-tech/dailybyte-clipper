@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import subprocess
 import uuid
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -43,6 +44,30 @@ logger = logging.getLogger("cloud_clipper")
 def _source_host_label(url: str) -> str:
     """Return a source host for logs without query strings or embedded credentials."""
     return urlsplit(url).hostname or "unknown host"
+
+
+def _source_resolution_error_label(exc: Exception) -> str:
+    """Summarize downloader failures using a small safe allowlist of diagnostics."""
+    if not isinstance(exc, subprocess.CalledProcessError):
+        return type(exc).__name__
+
+    stderr = exc.stderr.decode(errors="replace") if isinstance(exc.stderr, bytes) else str(exc.stderr or "")
+    stderr_lower = stderr.lower()
+    if "http error 403" in stderr_lower or "http error 401" in stderr_lower:
+        reason = "HTTP access denied"
+    elif "http error 429" in stderr_lower:
+        reason = "HTTP rate limited"
+    elif "sign in to confirm" in stderr_lower or "confirm you’re not a bot" in stderr_lower:
+        reason = "platform login or anti-bot challenge"
+    elif "unsupported url" in stderr_lower:
+        reason = "unsupported source URL"
+    elif "video unavailable" in stderr_lower or "private video" in stderr_lower:
+        reason = "video unavailable or private"
+    elif "http error" in stderr_lower:
+        reason = "HTTP request failed"
+    else:
+        reason = "source resolution failed"
+    return f"yt-dlp exit {exc.returncode}: {reason}"
 
 
 def run_pipeline(config: Config) -> int:
@@ -120,9 +145,9 @@ def run_pipeline(config: Config) -> int:
             vid_id, _ = resolve_latest_video_url(src_url)
         except Exception as exc:
             logger.warning(
-                "Could not resolve campaign source on %s (error type: %s)",
+                "Could not resolve campaign source on %s (%s)",
                 _source_host_label(src_url),
-                type(exc).__name__,
+                _source_resolution_error_label(exc),
             )
             continue
         if state.has_processed_source(vid_id):

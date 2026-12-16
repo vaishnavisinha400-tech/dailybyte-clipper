@@ -21,7 +21,7 @@ from cloud_clipper.content_rewards import (
 )
 from cloud_clipper.state import PipelineState, utc_today
 from cloud_clipper.video_editor import build_ass_subtitles
-from cloud_clipper.main import run_pipeline
+from cloud_clipper.main import _source_resolution_error_label, run_pipeline
 
 
 def test_state_roundtrip_and_daily_limit(tmp_path: Path) -> None:
@@ -167,6 +167,19 @@ def test_campaign_override_disables_fallback_or_selects_custom_target() -> None:
     )
     assert selected is None
     assert source == "none"
+
+
+def test_source_resolution_error_logging_is_safe_and_specific() -> None:
+    import subprocess
+
+    error = subprocess.CalledProcessError(
+        1,
+        ["yt-dlp", "source"],
+        stderr="ERROR: HTTP Error 403: Forbidden https://example.test/watch?token=private-value",
+    )
+    label = _source_resolution_error_label(error)
+    assert label == "yt-dlp exit 1: HTTP access denied"
+    assert "private-value" not in label
 
 
 def test_run_pipeline_uses_fallback_after_discovery_error_in_dry_run(
