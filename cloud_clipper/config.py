@@ -12,6 +12,12 @@ def _split_csv(value: str, default: list[str]) -> list[str]:
     return [item.strip().lower() for item in value.split(",") if item.strip()]
 
 
+def _split_list(value: str, default: list[str]) -> list[str]:
+    if not value.strip():
+        return default
+    return [item.strip() for item in value.split(",") if item.strip()]
+
+
 @dataclass(frozen=True)
 class Config:
     # Niche & cadence
@@ -58,6 +64,29 @@ class Config:
     content_rewards_cookie: str = os.getenv("CONTENT_REWARDS_COOKIE", "")
     content_rewards_bearer: str = os.getenv("CONTENT_REWARDS_BEARER", "")
     content_rewards_campaigns_endpoint: str = os.getenv("CONTENT_REWARDS_CAMPAIGNS_ENDPOINT", "")
+
+    # Pin processing to the joined TJR campaign; these non-secret values are
+    # overridable in deployment environments without changing older settings.
+    target_campaign_name: str = os.getenv(
+        "TARGET_CAMPAIGN_NAME", "TJR $100,000 Clipping Campaign"
+    ).strip()
+    target_campaign_id: str = os.getenv(
+        "TARGET_CAMPAIGN_ID", "a2730f07-3202-4e24-8b92-9d7a34e29383"
+    ).strip()
+    fallback_campaign_tjr: bool = os.getenv(
+        "FALLBACK_CAMPAIGN_TJR", "true"
+    ).strip().lower() in ("1", "true", "yes")
+    target_campaign_source_urls: list[str] = field(
+        default_factory=lambda: _split_list(
+            os.getenv("TARGET_CAMPAIGN_SOURCE_URLS", ""),
+            [
+                "https://www.youtube.com/@TJRTrades",
+                "https://www.youtube.com/@TRichesTrades",
+                "https://kick.com/tjr",
+            ],
+        )
+    )
+    target_campaign_rpm_usd: float = float(os.getenv("TARGET_CAMPAIGN_RPM_USD", "0.50"))
 
     # AI APIs (free tiers)
     groq_api_key: str = os.getenv("GROQ_API_KEY", "")

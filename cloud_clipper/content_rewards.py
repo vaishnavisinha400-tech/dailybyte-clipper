@@ -76,6 +76,82 @@ def rank_campaigns(campaigns: list[Campaign]) -> list[Campaign]:
     )
 
 
+def select_target_campaign(
+    campaigns: list[Campaign],
+    *,
+    target_name: str,
+    target_id: str = "",
+    fallback_enabled: bool = True,
+    fallback_source_urls: list[str] | None = None,
+    fallback_rpm_usd: float = 0.5,
+) -> tuple[Campaign | None, str]:
+    """Pin selection to a configured campaign and safely construct its fallback.
+
+    Returns the campaign and a source label ("live", "fallback", or "none").
+    A live target with exhausted budget is never replaced by an assumed-active
+    fallback.
+    """
+    target_id = target_id.strip()
+    target_name_normalized = re.sub(r"[^a-z0-9]+", " ", target_name.lower()).strip()
+    target_matches = [
+        campaign
+        for campaign in campaigns
+        if (target_id and campaign.id == target_id)
+        or (
+            target_name_normalized
+            and re.sub(r"[^a-z0-9]+", " ", campaign.title.lower()).strip()
+            == target_name_normalized
+        )
+    ]
+    if target_matches:
+        live_campaign = rank_campaigns(target_matches)[0]
+        if live_campaign.remaining_budget_usd <= 0:
+            logger.info("Pinned live campaign %s has no remaining budget", live_campaign.title)
+            return None, "none"
+        if not accepts_instagram(live_campaign):
+            logger.info("Pinned live campaign %s does not accept Instagram", live_campaign.title)
+            return None, "none"
+        if not live_campaign.source_urls:
+            live_campaign.source_urls = [
+                url.strip() for url in (fallback_source_urls or []) if url.strip()
+            ]
+            if not live_campaign.source_urls:
+                logger.warning("Pinned live campaign %s has no source URLs", live_campaign.title)
+                return None, "none"
+            logger.info("Filled missing source URLs for pinned live campaign %s from configuration", live_campaign.title)
+        logger.info("Using live pinned campaign %s (%s)", live_campaign.title, live_campaign.id)
+        return live_campaign, "live"
+
+    if not fallback_enabled:
+        return None, "none"
+
+    sources = [url.strip() for url in (fallback_source_urls or []) if url.strip()]
+    if not sources:
+        logger.warning("TJR campaign fallback disabled for this run: no fallback source URLs configured")
+        return None, "none"
+
+    campaign = Campaign(
+        id=target_id or "tjr-100k-clipping-fallback",
+        title=target_name or "TJR $100,000 Clipping Campaign",
+        description=(
+            "Configured local fallback for the joined TJR clipping campaign. "
+            "Live status and remaining budget were not confirmed."
+        ),
+        niche_tags=["TJR", "creator", "streamer", "clipping", "highlights"],
+        rpm_usd=max(0.0, fallback_rpm_usd),
+        remaining_budget_usd=0.0,
+        source_urls=sources,
+        required_hashtags=["#TJR", "#TJRClips"],
+        platforms=["Instagram Reels"],
+    )
+    logger.warning(
+        "Using configured campaign fallback %s (%s); live campaign status/budget is unverified",
+        campaign.title,
+        campaign.id,
+    )
+    return campaign, "fallback"
+
+
 class ContentRewardsClient:
     """Thin authenticated HTTP client for Content Rewards.
 
@@ -190,8 +266,6 @@ class ContentRewardsClient:
             if not isinstance(item, dict):
                 continue
             budget = float(item.get("remaining_budget", item.get("remainingBudget", 0)) or 0)
-            if budget <= 0:
-                continue
             source_urls = item.get("source_urls") or item.get("sourceUrls") or []
             if isinstance(source_urls, str):
                 source_urls = [source_urls]
@@ -215,14 +289,16 @@ class ContentRewardsClient:
         return campaigns
 
     def find_best_tech_campaigns(self, niche_keywords: list[str]) -> list[Campaign]:
+        """Return matching eligible campaigns (kept for callers using the legacy API)."""
         active = self.fetch_active_campaigns()
         logger.info("Fetched %d active campaigns", len(active))
         filtered = [
-            c
-            for c in active
-            if matches_niche(c, niche_keywords)
-            and accepts_instagram(c)
-            and c.source_urls
+            campaign
+            for campaign in active
+            if campaign.remaining_budget_usd > 0
+            and matches_niche(campaign, niche_keywords)
+            and accepts_instagram(campaign)
+            and campaign.source_urls
         ]
         ranked = rank_campaigns(filtered)
         logger.info(

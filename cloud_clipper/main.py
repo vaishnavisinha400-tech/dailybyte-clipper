@@ -6,8 +6,13 @@ import argparse
 import logging
 import uuid
 from pathlib import Path
+from urllib.parse import urlsplit
 
-from dotenv import load_dotenv
+try:
+    from dotenv import load_dotenv
+except ImportError:  # dotenv is optional for GitHub Actions and test environments
+    def load_dotenv(*args, **kwargs) -> bool:
+        return False
 
 from cloud_clipper.ai_analyzer import (
     _determine_niche_category,
@@ -18,6 +23,7 @@ from cloud_clipper.config import Config
 from cloud_clipper.content_rewards import (
     ContentRewardsClient,
     ManualCheckRequiredError,
+    select_target_campaign,
     SessionExpiredError,
 )
 from cloud_clipper.downloader import download_source, resolve_latest_video_url
@@ -32,6 +38,11 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
 )
 logger = logging.getLogger("cloud_clipper")
+
+
+def _source_host_label(url: str) -> str:
+    """Return a source host for logs without query strings or embedded credentials."""
+    return urlsplit(url).hostname or "unknown host"
 
 
 def run_pipeline(config: Config) -> int:
@@ -63,47 +74,66 @@ def run_pipeline(config: Config) -> int:
     )
 
     try:
-        campaigns = cr_client.find_best_tech_campaigns(config.niche_keywords)
+        campaigns = cr_client.fetch_active_campaigns()
+        logger.info("Fetched %d campaign records from Content Rewards", len(campaigns))
     except (SessionExpiredError, ManualCheckRequiredError) as exc:
         logger.error("Content Rewards auth/check error: %s", exc)
         notifier.notify_error("Content Rewards Action Needed", str(exc))
         return 1
     except Exception as exc:
-        logger.exception("Failed to fetch Content Rewards campaigns")
-        notifier.notify_error("Content Rewards Fetch Error", str(exc))
-        return 1
+        if not config.fallback_campaign_tjr:
+            logger.exception("Failed to fetch Content Rewards campaigns")
+            notifier.notify_error("Content Rewards Fetch Error", str(exc))
+            return 1
+        logger.warning(
+            "Campaign discovery failed (%s); trying configured pinned campaign fallback",
+            type(exc).__name__,
+        )
+        campaigns = []
 
-    if not campaigns:
+    selected_campaign, campaign_source = select_target_campaign(
+        campaigns,
+        target_name=config.target_campaign_name,
+        target_id=config.target_campaign_id,
+        fallback_enabled=config.fallback_campaign_tjr,
+        fallback_source_urls=config.target_campaign_source_urls,
+        fallback_rpm_usd=config.target_campaign_rpm_usd,
+    )
+    if not selected_campaign:
         msg = (
-            "No active Instagram campaigns matched configured niches with remaining budget "
-            "and source URLs on Content Rewards. Skipping post."
+            f"Pinned campaign '{config.target_campaign_name}' is unavailable, ineligible, "
+            "or has no budget; skipping post."
         )
         logger.info(msg)
-        notifier.notify_warning("No Matching Campaigns", msg)
+        notifier.notify_warning("Pinned Campaign Unavailable", msg)
         return 0
 
-    logger.info("Evaluating %d ranked matching campaigns for unprocessed source videos", len(campaigns))
-    selected_campaign = None
+    logger.info(
+        "Evaluating pinned campaign %s via %s source (%d candidate source URLs)",
+        selected_campaign.title,
+        campaign_source,
+        len(selected_campaign.source_urls),
+    )
     selected_source_url = None
-    for camp in campaigns:
-        for src_url in camp.source_urls:
-            try:
-                vid_id, _ = resolve_latest_video_url(src_url)
-            except Exception as exc:
-                logger.warning("Could not resolve campaign source %s: %s", src_url, exc)
-                continue
-            if state.has_processed_source(vid_id):
-                logger.info("Skipping already-processed source %s for campaign %s", vid_id, camp.id)
-                continue
-            logger.info("Selected campaign %s (%s) source %s", camp.id, camp.title, vid_id)
-            selected_campaign = camp
-            selected_source_url = src_url
-            break
-        if selected_campaign:
-            break
+    for src_url in selected_campaign.source_urls:
+        try:
+            vid_id, _ = resolve_latest_video_url(src_url)
+        except Exception as exc:
+            logger.warning(
+                "Could not resolve campaign source on %s (error type: %s)",
+                _source_host_label(src_url),
+                type(exc).__name__,
+            )
+            continue
+        if state.has_processed_source(vid_id):
+            logger.info("Skipping already-processed source %s for campaign %s", vid_id, selected_campaign.id)
+            continue
+        logger.info("Selected campaign %s (%s) source %s", selected_campaign.id, selected_campaign.title, vid_id)
+        selected_source_url = src_url
+        break
 
-    if not selected_campaign or not selected_source_url:
-        msg = "No unprocessed source videos could be resolved from matching active campaigns."
+    if not selected_source_url:
+        msg = f"No unprocessed source video could be resolved for pinned campaign '{selected_campaign.title}'."
         logger.info(msg)
         notifier.notify_warning("No New Source Videos", msg)
         return 0
@@ -111,10 +141,11 @@ def run_pipeline(config: Config) -> int:
     work_dir = Path(config.work_dir)
     if config.dry_run:
         logger.info(
-            "[DRY RUN] Would process %s for campaign '%s' (%s); no download, render, publish, submission, or state mutation performed",
-            selected_source_url,
+            "[DRY RUN] Would process source on %s for campaign '%s' (%s, selected via %s source); no download, render, publish, submission, or state mutation performed",
+            _source_host_label(selected_source_url),
             selected_campaign.title,
             selected_campaign.rpm_label,
+            campaign_source,
         )
         return 0
 

@@ -11,14 +11,17 @@ from cloud_clipper.ai_analyzer import (
     format_transcript_chunks,
     select_viral_clip,
 )
+from cloud_clipper.config import Config
 from cloud_clipper.content_rewards import (
     Campaign,
     accepts_instagram,
     matches_niche,
     rank_campaigns,
+    select_target_campaign,
 )
-from cloud_clipper.state import PipelineState
+from cloud_clipper.state import PipelineState, utc_today
 from cloud_clipper.video_editor import build_ass_subtitles
+from cloud_clipper.main import run_pipeline
 
 
 def test_state_roundtrip_and_daily_limit(tmp_path: Path) -> None:
@@ -96,6 +99,141 @@ def test_campaign_category_detection_covers_all_expansion_niches() -> None:
     ]
     for hashtags, tags, expected in cases:
         assert _determine_niche_category(hashtags, tags) == expected
+
+
+def test_tjr_live_campaign_is_pinned_and_source_is_filled() -> None:
+    live = Campaign(
+        id="tjr-live-id",
+        title="TJR $100,000 Clipping Campaign",
+        description="Clip the streamer",
+        niche_tags=[],
+        rpm_usd=0.5,
+        remaining_budget_usd=1200.0,
+        source_urls=[],
+        platforms=["Instagram", "TikTok"],
+    )
+    selected, source = select_target_campaign(
+        [live],
+        target_name="TJR $100,000 Clipping Campaign",
+        target_id="tjr-live-id",
+        fallback_enabled=True,
+        fallback_source_urls=["https://youtube.com/@TJRTrades"],
+    )
+    assert selected is live
+    assert source == "live"
+    assert selected.source_urls == ["https://youtube.com/@TJRTrades"]
+
+
+def test_tjr_fallback_selected_when_campaign_discovery_is_empty() -> None:
+    selected, source = select_target_campaign(
+        [],
+        target_name="TJR $100,000 Clipping Campaign",
+        target_id="tjr-live-id",
+        fallback_enabled=True,
+        fallback_source_urls=["https://youtube.com/@TJRTrades", "https://kick.com/tjr"],
+        fallback_rpm_usd=0.5,
+    )
+    assert source == "fallback"
+    assert selected is not None
+    assert selected.id == "tjr-live-id"
+    assert selected.source_urls == ["https://youtube.com/@TJRTrades", "https://kick.com/tjr"]
+    assert selected.remaining_budget_usd == 0
+
+
+def test_campaign_override_disables_fallback_or_selects_custom_target() -> None:
+    custom = Campaign(
+        id="custom-id",
+        title="Custom Creator Campaign",
+        description="",
+        niche_tags=[],
+        rpm_usd=1.0,
+        remaining_budget_usd=50.0,
+        source_urls=["https://youtube.com/@custom"],
+    )
+    selected, source = select_target_campaign(
+        [custom],
+        target_name="Custom Creator Campaign",
+        target_id="custom-id",
+        fallback_enabled=False,
+    )
+    assert selected is custom
+    assert source == "live"
+
+    selected, source = select_target_campaign(
+        [],
+        target_name="Custom Creator Campaign",
+        target_id="custom-id",
+        fallback_enabled=False,
+    )
+    assert selected is None
+    assert source == "none"
+
+
+def test_run_pipeline_uses_fallback_after_discovery_error_in_dry_run(
+    tmp_path: Path, monkeypatch, caplog
+) -> None:
+    caplog.set_level("INFO")
+
+    def fail_discovery(self):
+        raise RuntimeError("endpoint unavailable")
+
+    monkeypatch.setattr("cloud_clipper.main.ContentRewardsClient.fetch_active_campaigns", fail_discovery)
+    monkeypatch.setattr(
+        "cloud_clipper.main.resolve_latest_video_url",
+        lambda url: ("fresh-tjr-video", "TJR latest video"),
+    )
+    config = Config(
+        state_path=str(tmp_path / "state.json"),
+        work_dir=str(tmp_path / "work"),
+        dry_run=True,
+        target_campaign_source_urls=["https://youtube.com/@TJRTrades"],
+    )
+
+    assert run_pipeline(config) == 0
+    assert "trying configured pinned campaign fallback" in caplog.text
+    assert "selected via fallback source" in caplog.text
+    assert not (tmp_path / "state.json").exists()
+    assert not (tmp_path / "work").exists()
+
+
+def test_daily_limit_prevents_campaign_discovery_and_fallback(tmp_path: Path, monkeypatch) -> None:
+    state = PipelineState()
+    state.daily_post_counts[utc_today()] = 2
+    state.save(tmp_path / "state.json")
+
+    def fail_if_called(self):
+        raise AssertionError("campaign discovery must be gated by the daily cap")
+
+    monkeypatch.setattr("cloud_clipper.main.ContentRewardsClient.fetch_active_campaigns", fail_if_called)
+    config = Config(
+        state_path=str(tmp_path / "state.json"),
+        work_dir=str(tmp_path / "work"),
+        max_posts_per_day=2,
+        dry_run=True,
+    )
+    assert run_pipeline(config) == 0
+    assert not (tmp_path / "work").exists()
+
+
+def test_live_target_with_no_budget_does_not_use_unverified_fallback() -> None:
+    exhausted = Campaign(
+        id="tjr-live-id",
+        title="TJR $100,000 Clipping Campaign",
+        description="",
+        niche_tags=[],
+        rpm_usd=0.5,
+        remaining_budget_usd=0,
+        source_urls=["https://youtube.com/@TJRTrades"],
+    )
+    selected, source = select_target_campaign(
+        [exhausted],
+        target_name="TJR $100,000 Clipping Campaign",
+        target_id="tjr-live-id",
+        fallback_enabled=True,
+        fallback_source_urls=["https://youtube.com/@TJRTrades"],
+    )
+    assert selected is None
+    assert source == "none"
 
 
 def test_niche_matching_uses_whole_terms_and_phrases() -> None:
