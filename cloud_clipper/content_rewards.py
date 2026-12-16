@@ -75,9 +75,11 @@ class ContentRewardsClient:
         cookie: str = "",
         bearer: str = "",
         timeout: int = 25,
+        campaigns_endpoint: str = "",
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
+        self.campaigns_endpoint = campaigns_endpoint.strip() if campaigns_endpoint else ""
         self.session = requests.Session()
         self.session.headers.update(
             {
@@ -117,18 +119,26 @@ class ContentRewardsClient:
                 "Missing CONTENT_REWARDS_COOKIE and CONTENT_REWARDS_BEARER."
             )
 
+        # Build endpoint list: custom endpoint first, then common fallbacks
+        endpoints = []
+        if self.campaigns_endpoint:
+            endpoints.append(self.campaigns_endpoint)
         # Common API paths used by Content Rewards / Whop-backed portals;
         # adjust CONTENT_REWARDS_CAMPAIGNS_ENDPOINT if your portal path differs.
-        endpoints = [
+        endpoints.extend([
             f"{self.base_url}/api/campaigns?status=active",
             f"{self.base_url}/api/v1/campaigns?status=active",
-        ]
+        ])
+
         last_exc: Exception | None = None
         payload: Any = None
+        tried_urls = []
         for url in endpoints:
+            tried_urls.append(url)
             try:
                 resp = self.session.get(url, timeout=self.timeout)
                 if resp.status_code == 404:
+                    last_exc = RuntimeError(f"Endpoint not found (404): {url}")
                     continue
                 payload = self._check_response(resp)
                 break
@@ -138,8 +148,9 @@ class ContentRewardsClient:
                 last_exc = exc
 
         if payload is None:
+            urls_str = ", ".join(tried_urls)
             raise RuntimeError(
-                f"Could not fetch campaigns from Content Rewards: {last_exc}"
+                f"Could not fetch campaigns from Content Rewards (tried: {urls_str}): {last_exc}"
             )
 
         raw_items = (

@@ -46,6 +46,7 @@ def run_pipeline(config: Config) -> int:
         config.content_rewards_base_url,
         cookie=config.content_rewards_cookie,
         bearer=config.content_rewards_bearer,
+        campaigns_endpoint=config.content_rewards_campaigns_endpoint,
     )
 
     try:

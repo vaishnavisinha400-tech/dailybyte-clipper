@@ -51,6 +51,7 @@ class Config:
     ).rstrip("/")
     content_rewards_cookie: str = os.getenv("CONTENT_REWARDS_COOKIE", "")
     content_rewards_bearer: str = os.getenv("CONTENT_REWARDS_BEARER", "")
+    content_rewards_campaigns_endpoint: str = os.getenv("CONTENT_REWARDS_CAMPAIGNS_ENDPOINT", "")
 
     # AI APIs (free tiers)
     groq_api_key: str = os.getenv("GROQ_API_KEY", "")

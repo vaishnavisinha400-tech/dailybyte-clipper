@@ -49,6 +49,7 @@ jobs:
           CONTENT_REWARDS_BASE_URL: https://contentrewards.com
           CONTENT_REWARDS_COOKIE: ${{ secrets.CONTENT_REWARDS_COOKIE }}
           CONTENT_REWARDS_BEARER: ${{ secrets.CONTENT_REWARDS_BEARER }}
+          CONTENT_REWARDS_CAMPAIGNS_ENDPOINT: ${{ secrets.CONTENT_REWARDS_CAMPAIGNS_ENDPOINT }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
