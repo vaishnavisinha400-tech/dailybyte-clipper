@@ -27,7 +27,12 @@ from cloud_clipper.content_rewards import (
     select_target_campaign,
     SessionExpiredError,
 )
-from cloud_clipper.downloader import download_source, resolve_latest_video_url
+from cloud_clipper.downloader import (
+    ResolvedSource,
+    SourceResolutionError,
+    download_source,
+    resolve_source_videos,
+)
 from cloud_clipper.instagram_publisher import InstagramPublisher
 from cloud_clipper.notifier import DiscordNotifier
 from cloud_clipper.state import PipelineState
@@ -48,6 +53,8 @@ def _source_host_label(url: str) -> str:
 
 def _source_resolution_error_label(exc: Exception) -> str:
     """Summarize downloader failures using a small safe allowlist of diagnostics."""
+    if isinstance(exc, SourceResolutionError):
+        return str(exc)
     if not isinstance(exc, subprocess.CalledProcessError):
         return type(exc).__name__
 
@@ -140,9 +147,14 @@ def run_pipeline(config: Config) -> int:
         len(selected_campaign.source_urls),
     )
     selected_source_url = None
+    selected_resolved: ResolvedSource | None = None
     for src_url in selected_campaign.source_urls:
         try:
-            vid_id, _ = resolve_latest_video_url(src_url)
+            candidates = resolve_source_videos(
+                src_url,
+                min_duration_seconds=config.min_source_video_seconds,
+                max_duration_seconds=config.max_source_duration_seconds,
+            )
         except Exception as exc:
             logger.warning(
                 "Could not resolve campaign source on %s (%s)",
@@ -150,14 +162,28 @@ def run_pipeline(config: Config) -> int:
                 _source_resolution_error_label(exc),
             )
             continue
-        if state.has_processed_source(vid_id):
-            logger.info("Skipping already-processed source %s for campaign %s", vid_id, selected_campaign.id)
-            continue
-        logger.info("Selected campaign %s (%s) source %s", selected_campaign.id, selected_campaign.title, vid_id)
-        selected_source_url = src_url
-        break
 
-    if not selected_source_url:
+        logger.info(
+            "Resolved %d candidate source video(s) from %s",
+            len(candidates),
+            _source_host_label(src_url),
+        )
+        for candidate in candidates:
+            if state.has_processed_source(candidate.video_id):
+                logger.info(
+                    "Skipping already-processed source %s (%s) for campaign %s",
+                    candidate.video_id,
+                    candidate.title,
+                    selected_campaign.id,
+                )
+                continue
+            selected_resolved = candidate
+            selected_source_url = src_url
+            break
+        if selected_resolved:
+            break
+
+    if not selected_resolved or not selected_source_url:
         msg = f"No unprocessed source video could be resolved for pinned campaign '{selected_campaign.title}'."
         logger.info(msg)
         notifier.notify_warning("No New Source Videos", msg)
@@ -166,8 +192,11 @@ def run_pipeline(config: Config) -> int:
     work_dir = Path(config.work_dir)
     if config.dry_run:
         logger.info(
-            "[DRY RUN] Would process source on %s for campaign '%s' (%s, selected via %s source); no download, render, publish, submission, or state mutation performed",
-            _source_host_label(selected_source_url),
+            "[DRY RUN] Would process source %s '%s' (%ss) on %s for campaign '%s' (%s, selected via %s source); no download, render, publish, submission, or state mutation performed",
+            selected_resolved.video_id,
+            selected_resolved.title,
+            selected_resolved.duration_seconds if selected_resolved.duration_seconds is not None else "unknown",
+            _source_host_label(selected_resolved.url),
             selected_campaign.title,
             selected_campaign.rpm_label,
             campaign_source,
@@ -184,6 +213,7 @@ def run_pipeline(config: Config) -> int:
         selected_source_url,
         work_dir,
         max_duration_seconds=config.max_source_duration_seconds,
+        resolved=selected_resolved,
     )
 
     logger.info("Source downloaded: %s (%s)", downloaded.title, downloaded.source_id)

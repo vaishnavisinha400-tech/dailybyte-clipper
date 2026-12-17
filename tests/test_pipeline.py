@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from cloud_clipper.ai_analyzer import (
     WordTiming,
     _determine_niche_category,
@@ -18,6 +20,11 @@ from cloud_clipper.content_rewards import (
     matches_niche,
     rank_campaigns,
     select_target_campaign,
+)
+from cloud_clipper.downloader import (
+    ResolvedSource,
+    SourceResolutionError,
+    resolve_source_videos,
 )
 from cloud_clipper.state import PipelineState, utc_today
 from cloud_clipper.video_editor import build_ass_subtitles
@@ -182,6 +189,73 @@ def test_source_resolution_error_logging_is_safe_and_specific() -> None:
     assert "private-value" not in label
 
 
+def test_youtube_channel_resolution_uses_rss_and_skips_shorts(monkeypatch) -> None:
+    import cloud_clipper.downloader as downloader
+
+    channel_id = "UCGHBUXjDCeiIXNdKR0HUZnA"
+    entries = (
+        ("short000001", "Short clip"),
+        ("long0000001", "Long video"),
+    )
+    durations = {"short000001": 45, "long0000001": 1800}
+    titles = dict(entries)
+    monkeypatch.setattr(downloader, "_youtube_feed_entries", lambda cid, limit=20: entries)
+    monkeypatch.setattr(
+        downloader,
+        "_youtube_page_metadata",
+        lambda vid: (durations[vid], False, titles[vid]),
+    )
+
+    resolved = resolve_source_videos(
+        f"https://www.youtube.com/channel/{channel_id}",
+        min_duration_seconds=120,
+        max_duration_seconds=7200,
+    )
+
+    assert [item.video_id for item in resolved] == ["long0000001"]
+    assert resolved[0].url == "https://www.youtube.com/watch?v=long0000001"
+    assert resolved[0].duration_seconds == 1800
+
+
+def test_direct_youtube_source_rejects_video_below_minimum(monkeypatch) -> None:
+    import cloud_clipper.downloader as downloader
+
+    monkeypatch.setattr(downloader, "_youtube_page_metadata", lambda vid: (45, False, "Short clip"))
+    with pytest.raises(SourceResolutionError):
+        resolve_source_videos("https://youtu.be/short000001", min_duration_seconds=120)
+
+
+def test_pipeline_skips_processed_video_and_selects_next_candidate(
+    tmp_path: Path, monkeypatch, caplog
+) -> None:
+    caplog.set_level("INFO")
+    state = PipelineState(processed_sources=["newest-video"])
+    state.save(tmp_path / "state.json")
+
+    def fail_discovery(self):
+        raise RuntimeError("endpoint unavailable")
+
+    monkeypatch.setattr("cloud_clipper.main.ContentRewardsClient.fetch_active_campaigns", fail_discovery)
+    monkeypatch.setattr(
+        "cloud_clipper.main.resolve_source_videos",
+        lambda url, **kwargs: [
+            ResolvedSource("newest-video", "Newest", "https://www.youtube.com/watch?v=newest-video", 600),
+            ResolvedSource("older-video", "Older video", "https://www.youtube.com/watch?v=older-video", 900),
+        ],
+    )
+    config = Config(
+        state_path=str(tmp_path / "state.json"),
+        work_dir=str(tmp_path / "work"),
+        dry_run=True,
+        target_campaign_source_urls=["https://youtube.com/@TJRTrades"],
+    )
+
+    assert run_pipeline(config) == 0
+    assert "Skipping already-processed source newest-video" in caplog.text
+    assert "Would process source older-video" in caplog.text
+    assert not (tmp_path / "work").exists()
+
+
 def test_run_pipeline_uses_fallback_after_discovery_error_in_dry_run(
     tmp_path: Path, monkeypatch, caplog
 ) -> None:
@@ -192,8 +266,15 @@ def test_run_pipeline_uses_fallback_after_discovery_error_in_dry_run(
 
     monkeypatch.setattr("cloud_clipper.main.ContentRewardsClient.fetch_active_campaigns", fail_discovery)
     monkeypatch.setattr(
-        "cloud_clipper.main.resolve_latest_video_url",
-        lambda url: ("fresh-tjr-video", "TJR latest video"),
+        "cloud_clipper.main.resolve_source_videos",
+        lambda url, **kwargs: [
+            ResolvedSource(
+                video_id="fresh-tjr-video",
+                title="TJR latest video",
+                url="https://www.youtube.com/watch?v=fresh-tjr-video",
+                duration_seconds=600,
+            )
+        ],
     )
     config = Config(
         state_path=str(tmp_path / "state.json"),

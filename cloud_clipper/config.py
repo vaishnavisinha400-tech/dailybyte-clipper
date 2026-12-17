@@ -52,6 +52,7 @@ class Config:
     min_clip_seconds: int = int(os.getenv("MIN_CLIP_SECONDS", "30"))
     max_clip_seconds: int = int(os.getenv("MAX_CLIP_SECONDS", "60"))
     max_source_duration_seconds: int = int(os.getenv("MAX_SOURCE_DURATION_SECONDS", "7200"))
+    min_source_video_seconds: int = int(os.getenv("MIN_SOURCE_VIDEO_SECONDS", "120"))
 
     # State & working paths
     state_path: str = os.getenv("STATE_PATH", "data/state.json")
