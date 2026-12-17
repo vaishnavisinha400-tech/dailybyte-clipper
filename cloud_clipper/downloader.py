@@ -699,12 +699,31 @@ def download_source(
     video_template = str(work_dir / "{}.%(ext)s".format(vid_id))
     logger.info("Downloading source %s (%s) from %s", vid_id, title, _host(resolved.url))
     offset = _probe_streams(resolved.url)
-    _run_download(
-        resolved.url,
-        video_template,
-        max_duration_seconds=max_duration_seconds,
-        offset=offset,
-    )
+    try:
+        _run_download(
+            resolved.url,
+            video_template,
+            max_duration_seconds=max_duration_seconds,
+            offset=offset,
+        )
+    except subprocess.CalledProcessError as exc:
+        # The mp4 offset is a YouTube format ID; other hosts (e.g. Kick) only
+        # serve their own selectors, so retry once with the default format.
+        stderr = exc.stderr.decode(errors="replace") if isinstance(exc.stderr, bytes) else str(exc.stderr or "")
+        if offset and "requested format is not available" in stderr.lower():
+            logger.info(
+                "Host %s rejected the %s mp4 selector; retrying with the default format",
+                _host(resolved.url),
+                offset,
+            )
+            _run_download(
+                resolved.url,
+                video_template,
+                max_duration_seconds=max_duration_seconds,
+                offset=None,
+            )
+        else:
+            raise
 
     candidates = [work_dir / "{}.mp4".format(vid_id)] + sorted(work_dir.glob("{}.mp4".format(vid_id)))
     video_path = next((path for path in candidates if path.exists()), None)
