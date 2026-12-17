@@ -65,6 +65,15 @@ def _is_youtube(url: str) -> bool:
     return host == "youtu.be" or host.endswith("youtube.com")
 
 
+def source_adapter(url: str) -> str:
+    """Name the extraction path used for a source URL (logged for diagnosis)."""
+    if _is_youtube(url):
+        return "direct"
+    if _is_kick(url):
+        return "kick"
+    return "yt-dlp"
+
+
 def _is_kick(url: str) -> bool:
     host = _host(url)
     return host == "kick.com" or host.endswith(".kick.com")
@@ -506,6 +515,87 @@ def resolve_latest_video_url(source_url: str) -> tuple[str, str]:
     return resolved.video_id, resolved.title
 
 
+_DOWNLOAD_FORMATS = (
+    "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best"
+)
+# Format selectors that yt-dlp resolves for muxed mp4, best quality first.
+_MP4_OFFSETS = ("399", "136")
+_BLOCKED_FORMAT_RE = re.compile(
+    r"requested format is not available"
+    r"|no video formats found"
+    r"|sign in to confirm"
+    r"|requires?(?: a)? po token"
+)
+
+
+def _pick_download_offset(fmt: str) -> str | None:
+    """Choose a <=1080p mp4 (video, or muxed video+audio) selector from yt-dlp's format line."""
+    if "mp4" not in fmt.lower():
+        return None
+    qualities = []  # (height, discovery order, selector)
+    for position, token in enumerate(part.strip() for part in fmt.split(",")):
+        if not token or "mp4" not in token.lower():
+            continue
+        heights = [int(value) for value in re.findall(r"(\d{3,4})p", token)]
+        if not heights or max(heights) > 1080:
+            continue
+        qualities.append((max(heights), -position, token.split(" ")[0]))
+    if not qualities:
+        return None
+    return max(qualities)[2]
+
+
+def _probe_streams(url: str) -> str | None:
+    """Return a usable format selector for a video, or None when no stream is downloadable."""
+    try:
+        proc = subprocess.run(
+            ["yt-dlp", "--no-warnings", "--no-playlist", "--simulate", "--print", "%(format_id)s", url],
+            capture_output=True,
+            text=True,
+        )
+    except subprocess.CalledProcessError as exc:
+        raise SourceResolutionError("yt-dlp could not inspect source stream") from exc
+    if proc.returncode != 0:
+        stderr = proc.stderr or ""
+        detail = stderr.strip().splitlines()
+        reason = detail[-1] if detail else "exit {}".format(proc.returncode)
+        if _BLOCKED_FORMAT_RE.search(stderr.lower()):
+            logger.info("No downloadable stream for source %s (%s)", _host(url), reason[:160])
+            return None
+        raise SourceResolutionError(
+            "yt-dlp could not inspect source stream ({})".format(reason[:120])
+        )
+    reported = next(
+        (line.strip() for line in proc.stdout.splitlines() if line.strip()), "default"
+    )
+    logger.info("Source %s default mp4 selector: %s", _host(url), reported[:80])
+    logger.info("Source %s will retry with the %s mp4 selector", _host(url), _MP4_OFFSETS[0])
+    return _MP4_OFFSETS[0]
+
+
+def _run_download(
+    url: str,
+    output_template: str,
+    *,
+    max_duration_seconds: int,
+    max_height: int = 1080,
+    offset: str | None = None,
+) -> None:
+    cmd = [
+        "yt-dlp",
+        "--no-warnings",
+        "--no-playlist",
+        "--match-filter",
+        "duration <= {}".format(max_duration_seconds),
+    ]
+    if offset:
+        cmd += ["--format-sort", "res:{}".format(max_height), "--format", offset]
+    else:
+        cmd += ["-f", _DOWNLOAD_FORMATS, "--merge-output-format", "mp4"]
+    cmd += ["-o", output_template, url]
+    subprocess.run(cmd, check=True)
+
+
 def download_source(
     source_url: str,
     work_dir: Path,
@@ -513,7 +603,12 @@ def download_source(
     max_duration_seconds: int = 7200,
     resolved: ResolvedSource | None = None,
 ) -> DownloadedSource:
-    """Download video (<=1080p mp4) and extract 16kHz mono mp3 audio for transcription."""
+    """Download video (<=1080p mp4) and extract 16kHz mono mp3 audio for transcription.
+
+    Some hosts restrict a video's stream URLs while still serving its metadata, so a
+    successful metadata probe that yields no stream falls back to downloading a
+    progressive (muxed) mp4 at up to 1080p.
+    """
     if resolved is None:
         resolved = resolve_source_videos(source_url, limit=1)[0]
 
@@ -521,29 +616,22 @@ def download_source(
     vid_id = resolved.video_id
     title = resolved.title
 
-    video_template = str(work_dir / f"{vid_id}.%(ext)s")
-    cmd = [
-        "yt-dlp",
-        "--no-warnings",
-        "--no-playlist",
-        "--match-filter",
-        f"duration <= {max_duration_seconds}",
-        "-f",
-        "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best",
-        "--merge-output-format",
-        "mp4",
-        "-o",
-        video_template,
-        resolved.url,
-    ]
+    video_template = str(work_dir / "{}.%(ext)s".format(vid_id))
     logger.info("Downloading source %s (%s) from %s", vid_id, title, _host(resolved.url))
-    subprocess.run(cmd, check=True)
+    offset = _probe_streams(resolved.url)
+    _run_download(
+        resolved.url,
+        video_template,
+        max_duration_seconds=max_duration_seconds,
+        offset=offset,
+    )
 
-    video_path = work_dir / f"{vid_id}.mp4"
-    if not video_path.exists():
-        matches = list(work_dir.glob(f"{vid_id}.*"))
+    candidates = [work_dir / "{}.mp4".format(vid_id)] + sorted(work_dir.glob("{}.mp4".format(vid_id)))
+    video_path = next((path for path in candidates if path.exists()), None)
+    if video_path is None:
+        matches = list(work_dir.glob("{}.*".format(vid_id)))
         if not matches:
-            raise FileNotFoundError(f"yt-dlp did not produce a video file for source {vid_id}")
+            raise FileNotFoundError("yt-dlp did not produce a video file for source {}".format(vid_id))
         video_path = matches[0]
 
     audio_path = work_dir / f"{vid_id}_16k.mp3"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -217,6 +218,116 @@ def test_youtube_channel_resolution_uses_rss_and_skips_shorts(monkeypatch) -> No
     assert [item.video_id for item in resolved] == ["long0000001"]
     assert resolved[0].url == "https://www.youtube.com/watch?v=long0000001"
     assert resolved[0].duration_seconds == 1800
+
+
+def test_pick_download_offset_prefers_mp4_quality_below_1080p() -> None:
+    import cloud_clipper.downloader as downloader
+
+    fmt = (
+        "401 mp4 3840x2160 2160p 30fps,399 mp4 1920x1080 1080p 30fps,"
+        "137 mp4 1920x1080 1080p 30fps,136 mp4 1280x720 720p 30fps,"
+        "251 webm audio only,140 m4a audio only,18 mp4 640x360 360p"
+    )
+    assert downloader._pick_download_offset("18 mp4 640x360 360p") == "18"
+    assert downloader._pick_download_offset("401 mp4 3840x2160 2160p 30fps") is None
+    assert downloader._pick_download_offset(
+        "399 mp4 1920x1080 1080p 30fps,137 mp4 1920x1080 1080p 30fps,136 mp4 1280x720 720p"
+    ) == "399"
+    assert downloader._pick_download_offset("137+140 mp4 1920x1080 1080p") == "137+140"
+    assert downloader._pick_download_offset(fmt) == "399"
+    assert downloader._pick_download_offset("251 webm audio only") is None
+    assert downloader._pick_download_offset("hls-2345 mp4 1920x1080 1080p m3u8") == "hls-2345"
+
+
+def test_probe_streams_logs_default_selector_and_returns_capped_mp4(monkeypatch, caplog) -> None:
+    import cloud_clipper.downloader as downloader
+
+    caplog.set_level("INFO")
+    monkeypatch.setattr(
+        downloader.subprocess,
+        "run",
+        lambda cmd, **kwargs: SimpleNamespace(returncode=0, stdout="401+251\n", stderr=""),
+    )
+    assert downloader._probe_streams("https://www.youtube.com/watch?v=5gB_xiugdMg") == "399"
+    assert "default mp4 selector: 401+251" in caplog.text
+    assert "will retry with the 399 mp4 selector" in caplog.text
+
+
+def test_probe_streams_treats_missing_stream_as_fallback(monkeypatch) -> None:
+    import cloud_clipper.downloader as downloader
+
+    def fake_run(cmd, **kwargs):
+        return SimpleNamespace(
+            returncode=1,
+            stdout="",
+            stderr="ERROR: [youtube] 5gB_xiugdMg: Requested format is not available.",
+        )
+
+    monkeypatch.setattr(downloader.subprocess, "run", fake_run)
+    assert downloader._probe_streams("https://www.youtube.com/watch?v=5gB_xiugdMg") is None
+
+
+def test_probe_streams_reports_network_failures_as_resolution_errors(monkeypatch) -> None:
+    import cloud_clipper.downloader as downloader
+
+    def fake_run(cmd, **kwargs):
+        return SimpleNamespace(
+            returncode=1,
+            stdout="",
+            stderr="ERROR: Unable to download webpage: HTTP Error 503",
+        )
+
+    monkeypatch.setattr(downloader.subprocess, "run", fake_run)
+    with pytest.raises(SourceResolutionError):
+        downloader._probe_streams("https://www.youtube.com/watch?v=5gB_xiugdMg")
+
+
+def test_source_adapter_labels_extraction_path() -> None:
+    from cloud_clipper.downloader import source_adapter
+
+    assert source_adapter("https://www.youtube.com/watch?v=5gB_xiugdMg") == "direct"
+    assert source_adapter("https://kick.com/tjr") == "kick"
+    assert source_adapter("https://example.test/vod") == "yt-dlp"
+
+
+def test_run_pipeline_moves_to_next_candidate_when_download_fails(
+    tmp_path: Path, monkeypatch, caplog
+) -> None:
+    caplog.set_level("INFO")
+    candidates = [
+        ResolvedSource("blocked-video", "Blocked", "https://www.youtube.com/watch?v=blocked-video", 600),
+        ResolvedSource("good-video", "Good", "https://www.youtube.com/watch?v=good-video", 900),
+    ]
+    attempts = []
+
+    def fail_discovery(self):
+        raise RuntimeError("endpoint unavailable")
+
+    def fake_download(source_url, work_dir, *, max_duration_seconds, resolved):
+        attempts.append(resolved.video_id)
+        if resolved.video_id == "blocked-video":
+            raise subprocess.CalledProcessError(
+                1,
+                ["yt-dlp"],
+                stderr="ERROR: [youtube] blocked-video: Sign in to confirm you\u2019re not a bot.",
+            )
+        raise AssertionError("pipeline should stop after reporting the download failure")
+
+    monkeypatch.setattr("cloud_clipper.main.ContentRewardsClient.fetch_active_campaigns", fail_discovery)
+    monkeypatch.setattr("cloud_clipper.main.resolve_source_videos", lambda url, **kw: candidates)
+    monkeypatch.setattr("cloud_clipper.main.download_source", fake_download)
+    config = Config(
+        state_path=str(tmp_path / "state.json"),
+        work_dir=str(tmp_path / "work"),
+        dry_run=False,
+        target_campaign_source_urls=["https://youtube.com/@TJRTrades"],
+    )
+
+    with pytest.raises(AssertionError):
+        run_pipeline(config)
+    assert attempts == ["blocked-video", "good-video"]
+    assert "trying the next candidate" in caplog.text
+    assert "platform login or anti-bot challenge" in caplog.text
 
 
 def test_youtube_channel_videos_page_parses_titles_and_durations(monkeypatch) -> None:

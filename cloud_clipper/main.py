@@ -32,6 +32,7 @@ from cloud_clipper.downloader import (
     SourceResolutionError,
     download_source,
     resolve_source_videos,
+    source_adapter,
 )
 from cloud_clipper.instagram_publisher import InstagramPublisher
 from cloud_clipper.notifier import DiscordNotifier
@@ -213,13 +214,36 @@ def run_pipeline(config: Config) -> int:
         [*selected_campaign.niche_tags, selected_campaign.title, selected_campaign.description],
     )
     logger.info("Campaign category for clip selection: %s", niche_category)
-
-    downloaded = download_source(
-        selected_source_url,
-        work_dir,
-        max_duration_seconds=config.max_source_duration_seconds,
-        resolved=selected_resolved,
+    logger.info(
+        "Downloading source %s via the %s extraction path",
+        selected_resolved.video_id,
+        source_adapter(selected_resolved.url),
     )
+
+    pending = list(candidates[candidates.index(selected_resolved) :])
+    downloaded = None
+    while pending and downloaded is None:
+        candidate = pending.pop(0)
+        try:
+            downloaded = download_source(
+                selected_source_url,
+                work_dir,
+                max_duration_seconds=config.max_source_duration_seconds,
+                resolved=candidate,
+            )
+        except Exception as exc:
+            if not pending:
+                logger.error(
+                    "Could not download source %s (%s)",
+                    candidate.video_id,
+                    _source_resolution_error_label(exc),
+                )
+                raise
+            logger.warning(
+                "Could not download source %s (%s); trying the next candidate",
+                candidate.video_id,
+                _source_resolution_error_label(exc),
+            )
 
     logger.info("Source downloaded: %s (%s)", downloaded.title, downloaded.source_id)
     words = transcribe_with_groq(downloaded.audio_path, config.groq_api_key)
