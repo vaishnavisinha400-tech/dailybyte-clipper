@@ -28,20 +28,14 @@ class ClipPlan:
     words: list[WordTiming]
 
 
-def transcribe_with_groq(audio_path: Path, groq_api_key: str) -> list[WordTiming]:
-    """Transcribe audio using Groq's free-tier Whisper with word-level timestamps."""
-    from groq import Groq
-
-    logger.info("Transcribing audio file %s", audio_path.name)
-    client = Groq(api_key=groq_api_key)
-    with audio_path.open("rb") as f:
+def _groq_transcribe_file(client: Any, path: Path) -> list[WordTiming]:
+    with path.open("rb") as f:
         resp = client.audio.transcriptions.create(
-            file=(audio_path.name, f.read()),
+            file=(path.name, f.read()),
             model="whisper-large-v3-turbo",
             response_format="verbose_json",
             timestamp_granularities=["word"],
         )
-
     words: list[WordTiming] = []
     raw_words = getattr(resp, "words", None) or []
     for item in raw_words:
@@ -50,6 +44,107 @@ def transcribe_with_groq(audio_path: Path, groq_api_key: str) -> list[WordTiming
         e = item.get("end") if isinstance(item, dict) else getattr(item, "end", 0.0)
         if w and str(w).strip():
             words.append(WordTiming(word=str(w).strip(), start=float(s), end=float(e)))
+    return words
+
+
+def _audio_duration_seconds(path: Path) -> float | None:
+    """Probe audio duration with ffprobe; None when probing is unavailable."""
+    import subprocess
+
+    try:
+        proc = subprocess.run(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "csv=p=0",
+                str(path),
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+    except Exception:  # noqa: BLE001 - probing is best-effort
+        return None
+    try:
+        return float(proc.stdout.strip())
+    except ValueError:
+        return None
+
+
+# Groq rejects oversized audio uploads (HTTP 413); chunk long VOD audio so every
+# request stays well under the API limit.
+_MAX_TRANSCRIBE_SECONDS = 1500.0
+
+
+def transcribe_with_groq(audio_path: Path, groq_api_key: str) -> list[WordTiming]:
+    """Transcribe audio using Groq's free-tier Whisper with word-level timestamps.
+
+    Long recordings are split into timed chunks with ffmpeg and transcribed
+    separately, with chunk offsets added back so timestamps stay global.
+    """
+    import subprocess
+    import tempfile
+    from groq import Groq
+
+    logger.info("Transcribing audio file %s", audio_path.name)
+    client = Groq(api_key=groq_api_key)
+
+    duration = _audio_duration_seconds(audio_path)
+    if duration is None or duration <= _MAX_TRANSCRIBE_SECONDS:
+        words = _groq_transcribe_file(client, audio_path)
+        logger.info("Transcription complete: %d timed words", len(words))
+        return words
+
+    chunk_count = int(duration // _MAX_TRANSCRIBE_SECONDS) + 1
+    logger.info(
+        "Audio is %.0fs long; splitting into %d chunk(s) of at most %.0fs",
+        duration,
+        chunk_count,
+        _MAX_TRANSCRIBE_SECONDS,
+    )
+    words: list[WordTiming] = []
+    with tempfile.TemporaryDirectory(prefix="clip-audio-") as chunk_dir:
+        for index in range(chunk_count):
+            start = index * _MAX_TRANSCRIBE_SECONDS
+            chunk_path = Path(chunk_dir) / f"chunk_{index:03d}.mp3"
+            subprocess.run(
+                [
+                    "ffmpeg",
+                    "-y",
+                    "-ss",
+                    f"{start:.3f}",
+                    "-t",
+                    f"{_MAX_TRANSCRIBE_SECONDS:.3f}",
+                    "-i",
+                    str(audio_path),
+                    "-vn",
+                    "-c",
+                    "copy",
+                    str(chunk_path),
+                ],
+                check=True,
+                capture_output=True,
+            )
+            chunk_words = _groq_transcribe_file(client, chunk_path)
+            for word in chunk_words:
+                words.append(
+                    WordTiming(
+                        word=word.word,
+                        start=word.start + start,
+                        end=word.end + start,
+                    )
+                )
+            logger.info(
+                "Chunk %d/%d transcribed: %d words (offset %.0fs)",
+                index + 1,
+                chunk_count,
+                len(chunk_words),
+                start,
+            )
     logger.info("Transcription complete: %d timed words", len(words))
     return words
 

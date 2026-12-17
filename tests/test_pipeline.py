@@ -671,6 +671,50 @@ def test_select_viral_clip_includes_transcript_and_niche_prompt(monkeypatch) -> 
     assert [word.word for word in plan.words] == ["memorable"]
 
 
+def test_transcribe_with_groq_splits_long_audio_and_offsets_timestamps(monkeypatch, tmp_path) -> None:
+    import sys
+    import types
+
+    import cloud_clipper.ai_analyzer as analyzer
+
+    audio = tmp_path / "vod.mp3"
+    audio.write_bytes(b"fake-audio")
+
+    fake_groq = types.ModuleType("groq")
+
+    class FakeGroq:
+        def __init__(self, api_key):
+            self.api_key = api_key
+            self.audio = SimpleNamespace(transcriptions=SimpleNamespace(create=self._create))
+
+        def _create(self, **kwargs):
+            name = kwargs["file"][0]
+            index = int(name.split("_")[1].split(".")[0])
+            return SimpleNamespace(words=[{"word": "hello", "start": 1.0, "end": 1.5}])
+
+    fake_groq.Groq = FakeGroq
+    monkeypatch.setitem(sys.modules, "groq", fake_groq)
+    monkeypatch.setattr(analyzer, "_audio_duration_seconds", lambda path: 3600.0)
+
+    commands = []
+
+    def fake_run(cmd, **kwargs):
+        commands.append(cmd)
+        # ffmpeg chunk command writes to the final path argument.
+        if isinstance(cmd[0], str) and cmd[0].endswith("ffmpeg"):
+            Path(cmd[-1]).write_bytes(b"chunk")
+        return SimpleNamespace(returncode=0)
+
+    import subprocess
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    words = analyzer.transcribe_with_groq(audio, "test-key")
+    assert len(words) == 3  # 3600s audio -> chunks at 0s, 1500s, 3000s
+    assert [word.start for word in words] == [1.0, 1501.0, 3001.0]
+    assert len(commands) == 3
+
+
 def test_transcript_chunks_and_ass_subtitles(tmp_path: Path) -> None:
     words = [
         WordTiming("AI", 0.0, 0.4),
