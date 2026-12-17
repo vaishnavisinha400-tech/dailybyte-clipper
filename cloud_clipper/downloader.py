@@ -6,8 +6,10 @@ import hashlib
 import html
 import json
 import logging
+import os
 import re
 import subprocess
+import tempfile
 import time
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
@@ -140,6 +142,7 @@ def _youtube_channel_id(url: str) -> str:
             [
                 "yt-dlp",
                 "--no-warnings",
+                *_cookie_args(),
                 "--flat-playlist",
                 "--playlist-end",
                 "1",
@@ -428,13 +431,22 @@ def _resolve_youtube(
     return resolved
 
 
-def _resolve_kick(source_url: str) -> list[ResolvedSource]:
+def _resolve_kick(
+    source_url: str,
+    *,
+    min_duration_seconds: int = 0,
+    max_duration_seconds: int | None = None,
+) -> list[ResolvedSource]:
+    """List recent Kick VODs from the public channel videos API.
+
+    VOD URLs use the yt-dlp-supported ``kick.com/<slug>/videos/<uuid>`` form.
+    """
     slug = urlsplit(source_url).path.strip("/").split("/")[0]
     if not slug:
         raise SourceResolutionError("Kick channel slug missing from source URL")
     try:
         response = requests.get(
-            f"https://kick.com/api/v2/channels/{slug}",
+            f"https://kick.com/api/v2/channels/{slug}/videos",
             headers={"User-Agent": _BROWSER_UA, "Accept": "application/json"},
             timeout=20,
         )
@@ -445,20 +457,39 @@ def _resolve_kick(source_url: str) -> list[ResolvedSource]:
             f"Kick channel metadata unavailable ({type(exc).__name__})"
         ) from exc
 
-    for item in payload.get("previous_livestreams") or []:
+    items = payload if isinstance(payload, list) else payload.get("data") or []
+    resolved: list[ResolvedSource] = []
+    for item in items:
+        if not isinstance(item, dict) or item.get("is_live"):
+            continue
         video = item.get("video") or {}
         video_uuid = str(video.get("uuid") or "").strip()
         if not video_uuid:
             continue
+        duration_ms = item.get("duration") or 0
+        try:
+            duration = int(round(int(duration_ms) / 1000))
+        except (TypeError, ValueError):
+            duration = None
+        if duration is not None and duration < min_duration_seconds:
+            continue
+        if max_duration_seconds is not None and duration is not None and duration > max_duration_seconds:
+            continue
         title = str(item.get("session_title") or "Kick stream")
-        return [
+        resolved.append(
             ResolvedSource(
                 video_id=video_uuid,
                 title=title,
-                url=f"https://kick.com/{slug}?video={video_uuid}",
+                url=f"https://kick.com/{slug}/videos/{video_uuid}",
+                duration_seconds=duration,
             )
-        ]
-    raise SourceResolutionError("Kick channel has no recent VOD available")
+        )
+        if len(resolved) >= 10:
+            break
+    if not resolved:
+        raise SourceResolutionError("Kick channel has no recent VOD available")
+    logger.info("Resolved %d Kick VOD candidate(s) for %s", len(resolved), slug)
+    return resolved
 
 
 def _resolve_with_ytdlp(source_url: str, *, limit: int) -> list[ResolvedSource]:
@@ -505,7 +536,11 @@ def resolve_source_videos(
             limit=limit,
         )
     if _is_kick(source_url):
-        return _resolve_kick(source_url)
+        return _resolve_kick(
+            source_url,
+            min_duration_seconds=min_duration_seconds,
+            max_duration_seconds=max_duration_seconds,
+        )
     return _resolve_with_ytdlp(source_url, limit=limit)
 
 
@@ -518,6 +553,41 @@ def resolve_latest_video_url(source_url: str) -> tuple[str, str]:
 _DOWNLOAD_FORMATS = (
     "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best"
 )
+
+_cookie_file_path: str | None = None
+
+
+def _cookie_file() -> str | None:
+    """Materialize the optional YT_COOKIES secret as a Netscape cookies file.
+
+    YouTube applies a bot check to datacenter IPs (e.g. GitHub Actions runners),
+    so downloads succeed only when a logged-in cookie export is supplied.
+    The file lives only in the runner's temp directory and is never logged.
+    """
+    global _cookie_file_path
+    if _cookie_file_path is not None:
+        return _cookie_file_path or None
+    cookies = os.environ.get("YT_COOKIES", "").strip()
+    if not cookies:
+        _cookie_file_path = ""
+        return None
+    handle = tempfile.NamedTemporaryFile(
+        "w", suffix=".txt", delete=False, encoding="utf-8", dir=tempfile.gettempdir()
+    )
+    try:
+        handle.write(cookies if cookies.startswith("#") or "\t" in cookies else "# Netscape HTTP Cookie File\n" + cookies)
+    finally:
+        handle.close()
+    _cookie_file_path = handle.name
+    logger.info("YouTube cookies configured for yt-dlp (bot-check bypass)")
+    return _cookie_file_path
+
+
+def _cookie_args() -> list[str]:
+    path = _cookie_file()
+    return ["--cookies", path] if path else []
+
+
 # Format selectors that yt-dlp resolves for muxed mp4, best quality first.
 _MP4_OFFSETS = ("399", "136")
 _BLOCKED_FORMAT_RE = re.compile(
@@ -549,7 +619,16 @@ def _probe_streams(url: str) -> str | None:
     """Return a usable format selector for a video, or None when no stream is downloadable."""
     try:
         proc = subprocess.run(
-            ["yt-dlp", "--no-warnings", "--no-playlist", "--simulate", "--print", "%(format_id)s", url],
+            [
+                "yt-dlp",
+                "--no-warnings",
+                *_cookie_args(),
+                "--no-playlist",
+                "--simulate",
+                "--print",
+                "%(format_id)s",
+                url,
+            ],
             capture_output=True,
             text=True,
         )
@@ -584,6 +663,7 @@ def _run_download(
     cmd = [
         "yt-dlp",
         "--no-warnings",
+        *_cookie_args(),
         "--no-playlist",
         "--match-filter",
         "duration <= {}".format(max_duration_seconds),

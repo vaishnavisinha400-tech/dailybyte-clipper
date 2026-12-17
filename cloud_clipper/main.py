@@ -149,6 +149,7 @@ def run_pipeline(config: Config) -> int:
     )
     selected_source_url = None
     selected_resolved: ResolvedSource | None = None
+    candidate_pool: list[tuple[str, ResolvedSource]] = []
     for src_url in selected_campaign.source_urls:
         try:
             candidates = resolve_source_videos(
@@ -178,11 +179,10 @@ def run_pipeline(config: Config) -> int:
                     selected_campaign.id,
                 )
                 continue
-            selected_resolved = candidate
-            selected_source_url = src_url
-            break
-        if selected_resolved:
-            break
+            candidate_pool.append((src_url, candidate))
+            if selected_resolved is None:
+                selected_resolved = candidate
+                selected_source_url = src_url
 
     if not selected_resolved or not selected_source_url:
         msg = f"No unprocessed source video could be resolved for pinned campaign '{selected_campaign.title}'."
@@ -220,13 +220,20 @@ def run_pipeline(config: Config) -> int:
         source_adapter(selected_resolved.url),
     )
 
-    pending = list(candidates[candidates.index(selected_resolved) :])
+    pool_index = next(
+        index
+        for index, (url, resolved) in enumerate(candidate_pool)
+        if url == selected_source_url and resolved is selected_resolved
+    )
+    pending = candidate_pool[pool_index:]
     downloaded = None
+    downloaded_source_url = selected_source_url
     while pending and downloaded is None:
-        candidate = pending.pop(0)
+        pending_source_url, candidate = pending.pop(0)
+        downloaded_source_url = pending_source_url
         try:
             downloaded = download_source(
-                selected_source_url,
+                pending_source_url,
                 work_dir,
                 max_duration_seconds=config.max_source_duration_seconds,
                 resolved=candidate,
@@ -244,6 +251,12 @@ def run_pipeline(config: Config) -> int:
                 candidate.video_id,
                 _source_resolution_error_label(exc),
             )
+
+    if downloaded is not None and downloaded_source_url != selected_source_url:
+        logger.info(
+            "Fell back to a different campaign source (%s) after the primary host was unavailable",
+            _source_host_label(downloaded_source_url),
+        )
 
     logger.info("Source downloaded: %s (%s)", downloaded.title, downloaded.source_id)
     words = transcribe_with_groq(downloaded.audio_path, config.groq_api_key)

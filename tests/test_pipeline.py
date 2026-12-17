@@ -253,6 +253,74 @@ def test_probe_streams_logs_default_selector_and_returns_capped_mp4(monkeypatch,
     assert "will retry with the 399 mp4 selector" in caplog.text
 
 
+def test_kick_resolution_uses_videos_api_and_vod_urls(monkeypatch) -> None:
+    import cloud_clipper.downloader as downloader
+
+    payload = [
+        {
+            "is_live": True,
+            "session_title": "LIVE NOW",
+            "video": {"uuid": "live-uuid"},
+        },
+        {
+            "is_live": False,
+            "session_title": "LIVE TRADING MARKET OPEN",
+            "duration": 4493000,
+            "video": {"uuid": "01a27f4a-c018-7da3-a0b4-58c509b40051"},
+        },
+        {
+            "is_live": False,
+            "session_title": "Too short",
+            "duration": 30000,
+            "video": {"uuid": "short-uuid"},
+        },
+    ]
+
+    class FakeResponse:
+        status_code = 200
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return payload
+
+    monkeypatch.setattr(downloader.requests, "get", lambda *a, **kw: FakeResponse())
+    resolved = resolve_source_videos(
+        "https://kick.com/tjr",
+        min_duration_seconds=120,
+        max_duration_seconds=7200,
+    )
+    assert [item.video_id for item in resolved] == ["01a27f4a-c018-7da3-a0b4-58c509b40051"]
+    assert resolved[0].url == "https://kick.com/tjr/videos/01a27f4a-c018-7da3-a0b4-58c509b40051"
+    assert resolved[0].duration_seconds == 4493
+
+
+def test_youtube_cookies_env_writes_temp_cookie_file_and_never_logs(monkeypatch, caplog, tmp_path) -> None:
+    import cloud_clipper.downloader as downloader
+
+    caplog.set_level("INFO")
+    monkeypatch.setenv("YT_COOKIES", "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t2098172400\tSID\tvalue\n")
+    monkeypatch.setattr(downloader, "_cookie_file_path", None)
+    path = downloader._cookie_file()
+    assert path is not None
+    written = Path(path).read_text(encoding="utf-8")
+    assert "SID" in written
+    # Only the path may appear in logs, never the cookie material.
+    assert "value" not in caplog.text
+    assert "SID" not in caplog.text
+
+    commands = []
+
+    def fake_run(cmd, **kwargs):
+        commands.append(cmd)
+        return SimpleNamespace(returncode=0, stdout="399\n", stderr="")
+
+    monkeypatch.setattr(downloader.subprocess, "run", fake_run)
+    downloader._probe_streams("https://www.youtube.com/watch?v=5gB_xiugdMg")
+    assert any("--cookies" in cmd for cmd in commands)
+
+
 def test_probe_streams_treats_missing_stream_as_fallback(monkeypatch) -> None:
     import cloud_clipper.downloader as downloader
 
@@ -328,6 +396,71 @@ def test_run_pipeline_moves_to_next_candidate_when_download_fails(
     assert attempts == ["blocked-video", "good-video"]
     assert "trying the next candidate" in caplog.text
     assert "platform login or anti-bot challenge" in caplog.text
+
+
+def test_run_pipeline_falls_back_across_source_urls_when_download_blocked(
+    tmp_path: Path, monkeypatch, caplog
+) -> None:
+    caplog.set_level("INFO")
+    yt_candidates = [
+        ResolvedSource("yt-video", "YT Video", "https://www.youtube.com/watch?v=yt-video", 1500),
+    ]
+    kick_candidates = [
+        ResolvedSource("kick-vod", "Kick VOD", "https://kick.com/tjr/videos/kick-vod", 4493),
+    ]
+    attempts = []
+
+    def fail_discovery(self):
+        raise RuntimeError("endpoint unavailable")
+
+    def fake_resolve(url, **kw):
+        if "youtube" in url:
+            return yt_candidates
+        return kick_candidates
+
+    def fake_download(source_url, work_dir, *, max_duration_seconds, resolved):
+        attempts.append((source_url, resolved.video_id))
+        if "youtube" in source_url:
+            raise subprocess.CalledProcessError(
+                1,
+                ["yt-dlp"],
+                stderr="ERROR: [youtube] yt-video: Sign in to confirm you\u2019re not a bot.",
+            )
+        return SimpleNamespace(
+            source_id=resolved.video_id,
+            title=resolved.title,
+            source_url=resolved.url,
+            video_path=tmp_path / "video.mp4",
+            audio_path=tmp_path / "audio.mp3",
+        )
+
+    monkeypatch.setattr("cloud_clipper.main.ContentRewardsClient.fetch_active_campaigns", fail_discovery)
+    monkeypatch.setattr("cloud_clipper.main.resolve_source_videos", fake_resolve)
+    monkeypatch.setattr("cloud_clipper.main.download_source", fake_download)
+    # Stop right after the download succeeds; rendering would need FFmpeg fixtures.
+    monkeypatch.setattr(
+        "cloud_clipper.main.transcribe_with_groq",
+        lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("stop after download")),
+    )
+    config = Config(
+        state_path=str(tmp_path / "state.json"),
+        work_dir=str(tmp_path / "work"),
+        dry_run=False,
+        target_campaign_source_urls=[
+            "https://www.youtube.com/@TJRTrades",
+            "https://kick.com/tjr",
+        ],
+    )
+
+    with pytest.raises(RuntimeError, match="stop after download"):
+        run_pipeline(config)
+
+    assert attempts == [
+        ("https://www.youtube.com/@TJRTrades", "yt-video"),
+        ("https://kick.com/tjr", "kick-vod"),
+    ]
+    assert "trying the next candidate" in caplog.text
+    assert "Fell back to a different campaign source" in caplog.text
 
 
 def test_youtube_channel_videos_page_parses_titles_and_durations(monkeypatch) -> None:
