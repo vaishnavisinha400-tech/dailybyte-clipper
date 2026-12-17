@@ -1,5 +1,19 @@
 {
-  "processed_sources": [],
-  "posted_clips": [],
-  "daily_post_counts": {}
+  "processed_sources": [
+    "01a27f4a-c018-7da3-a0b4-58c509b40051"
+  ],
+  "posted_clips": [
+    {
+      "date": "2026-12-17",
+      "timestamp": "2026-12-17T13:47:48.871595+00:00",
+      "source_id": "01a27f4a-c018-7da3-a0b4-58c509b40051",
+      "campaign_id": "a2730f07-3202-4e24-8b92-9d7a34e29383",
+      "campaign_title": "TJR $100,000 Clipping Campaign",
+      "reel_permalink": "https://www.instagram.com/reel/DhDUbP5g-OJ/",
+      "submitted": false
+    }
+  ],
+  "daily_post_counts": {
+    "2026-12-17": 1
+  }
 }
