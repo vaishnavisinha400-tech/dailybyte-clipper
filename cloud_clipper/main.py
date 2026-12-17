@@ -268,6 +268,7 @@ def run_pipeline(config: Config) -> int:
         min_sec=config.min_clip_seconds,
         max_sec=config.max_clip_seconds,
         gemini_api_key=config.gemini_api_key,
+        gemini_model=config.gemini_model,
         groq_api_key=config.groq_api_key,
         niche_category=niche_category,
     )

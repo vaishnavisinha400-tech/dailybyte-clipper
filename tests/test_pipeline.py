@@ -671,6 +671,42 @@ def test_select_viral_clip_includes_transcript_and_niche_prompt(monkeypatch) -> 
     assert [word.word for word in plan.words] == ["memorable"]
 
 
+def test_select_viral_clip_falls_back_when_gemini_model_is_retired(monkeypatch) -> None:
+    tried_models = []
+
+    class FakeClient:
+        def __init__(self, *, api_key):
+            self.models = SimpleNamespace(generate_content=self.generate_content)
+
+        def generate_content(self, *, model, contents):
+            tried_models.append(model)
+            if model == "gemini-3.5-flash-lite":
+                raise RuntimeError(
+                    "google.genai.errors.ClientError: 404 NOT_FOUND. "
+                    "'This model is no longer available to new users.'"
+                )
+            return SimpleNamespace(
+                text='{"start_sec": 2, "end_sec": 40, "hook_title": "Fallback Works", "instagram_caption": "ok"}'
+            )
+
+    import google
+
+    monkeypatch.setattr(google, "genai", SimpleNamespace(Client=FakeClient), raising=False)
+    words = [WordTiming("hello", 2.0, 2.5)]
+    plan = select_viral_clip(
+        words,
+        source_title="Stream",
+        required_hashtags=[],
+        min_sec=30,
+        max_sec=60,
+        gemini_api_key="test-key",
+        gemini_model="gemini-3.5-flash-lite",
+    )
+    assert tried_models[0] == "gemini-3.5-flash-lite"
+    assert any(model != "gemini-3.5-flash-lite" for model in tried_models)
+    assert plan.hook_title == "Fallback Works"
+
+
 def test_transcribe_with_groq_splits_long_audio_and_offsets_timestamps(monkeypatch, tmp_path) -> None:
     import sys
     import types

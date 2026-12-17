@@ -175,6 +175,14 @@ def _extract_json(text: str) -> dict[str, Any]:
     return json.loads(match.group(0))
 
 
+# Newest-first fallbacks; GEMINI_MODEL can override the primary candidate.
+GEMINI_MODEL_FALLBACKS = (
+    "gemini-2.5-flash",
+    "gemini-2.0-flash",
+    "gemini-flash-latest",
+)
+
+
 NICHOES = {
     "creator_streamer": "Creator, Streamer & Growing YouTuber",
     "movie_paid": "Paid Movie Clip & Caption",
@@ -270,6 +278,7 @@ def select_viral_clip(
     gemini_api_key: str = "",
     groq_api_key: str = "",
     niche_category: str = "tech_ai",
+    gemini_model: str = "gemini-3.5-flash-lite",
 ) -> ClipPlan:
     """Select a niche-appropriate clip and prepare its caption and timed words."""
     transcript_text = format_transcript_chunks(words)
@@ -297,11 +306,32 @@ def select_viral_clip(
         from google import genai
 
         client = genai.Client(api_key=gemini_api_key)
-        response = client.models.generate_content(
-            model="gemini-2.5-flash",
-            contents=prompt,
-        )
-        raw_text = response.text or ""
+        # Gemini retires model versions over time; try candidates in order so a
+        # 404 on one model does not fail the pipeline.
+        candidates = [gemini_model, *GEMINI_MODEL_FALLBACKS]
+        seen: set[str] = set()
+        last_error: Exception | None = None
+        for model in candidates:
+            if model in seen:
+                continue
+            seen.add(model)
+            try:
+                response = client.models.generate_content(
+                    model=model,
+                    contents=prompt,
+                )
+                raw_text = response.text or ""
+                last_error = None
+                break
+            except Exception as exc:  # noqa: BLE001 - retry with the next model
+                message = str(exc)
+                if "404" in message or "NOT_FOUND" in message:
+                    logger.warning("Gemini model %s is unavailable; trying the next candidate", model)
+                    last_error = exc
+                    continue
+                raise
+        if last_error is not None and not raw_text:
+            raise last_error
     elif groq_api_key:
         from groq import Groq
 

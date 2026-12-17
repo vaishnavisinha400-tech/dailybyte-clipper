@@ -92,6 +92,7 @@ class Config:
     # AI APIs (free tiers)
     groq_api_key: str = os.getenv("GROQ_API_KEY", "")
     gemini_api_key: str = os.getenv("GEMINI_API_KEY", "")
+    gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
 
     # GitHub Releases temporary hosting (auto-populated in GitHub Actions)
     github_repository: str = os.getenv("GITHUB_REPOSITORY", "")
