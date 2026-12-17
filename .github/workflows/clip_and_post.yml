@@ -14,6 +14,14 @@ on:
         options:
           - "false"
           - "true"
+      diagnose:
+        description: "Probe yt-dlp player clients on the runner and skip the pipeline"
+        required: false
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
 
 permissions:
   contents: write
@@ -46,7 +54,22 @@ jobs:
           pip install --upgrade yt-dlp
           yt-dlp --version
 
+      - name: Diagnose yt-dlp player clients (diagnose only)
+        if: ${{ inputs.diagnose == 'true' }}
+        run: |
+          VIDEO="https://www.youtube.com/watch?v=5gB_xiugdMg"
+          for client in default android_vr tv mweb web_embedded ios tv_embedded android; do
+            echo "=== player_client=$client ==="
+            if [ "$client" = "default" ]; then
+              yt-dlp --no-warnings --simulate --print "FORMATS=%(format_count)s" "$VIDEO" 2>&1 | tail -2 || true
+            else
+              yt-dlp --no-warnings --simulate --print "FORMATS=%(format_count)s" \
+                --extractor-args "youtube:player_client=$client" "$VIDEO" 2>&1 | tail -2 || true
+            fi
+          done
+
       - name: Run Cloud Clipper Pipeline
+        if: ${{ inputs.diagnose != 'true' }}
         env:
           CONTENT_REWARDS_BASE_URL: https://contentrewards.com
           CONTENT_REWARDS_COOKIE: ${{ secrets.CONTENT_REWARDS_COOKIE }}
@@ -67,7 +90,7 @@ jobs:
         run: python -m cloud_clipper.main
 
       - name: Commit updated state
-        if: ${{ inputs.dry_run != 'true' }}
+        if: ${{ inputs.dry_run != 'true' && inputs.diagnose != 'true' }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
