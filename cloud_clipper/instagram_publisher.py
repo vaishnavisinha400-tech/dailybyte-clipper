@@ -35,10 +35,11 @@ class InstagramPublisher:
         ig_user_id: str,
         access_token: str,
         graph_version: str = "v21.0",
+        graph_base: str = "https://graph.instagram.com",
     ) -> None:
         self.ig_user_id = ig_user_id
         self.access_token = access_token
-        self.base_url = f"https://graph.facebook.com/{graph_version}"
+        self.base_url = f"{graph_base}/{graph_version}"
 
     def publish_reel(self, *, video_url: str, caption: str) -> str:
         """Create a Reels container, wait for processing, publish, and return the Reel permalink."""
