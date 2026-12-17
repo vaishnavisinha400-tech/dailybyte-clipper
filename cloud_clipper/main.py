@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
+import re
 import subprocess
 import uuid
 from pathlib import Path
@@ -78,8 +80,63 @@ def _source_resolution_error_label(exc: Exception) -> str:
     return f"yt-dlp exit {exc.returncode}: {reason}"
 
 
+_YT_AUTH_RE = re.compile(
+    r"sign in to confirm"
+    r"|confirm you.{0,3}re not a bot"
+    r"|cookies? (?:may have )?expired"
+    r"|login or anti-bot"
+)
+
+
+def _exception_error_text(exc: BaseException) -> str:
+    """Collect exception messages, causes, and subprocess stderr for keyword checks."""
+    parts: list[str] = []
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        parts.append(str(current))
+        stderr = getattr(current, "stderr", None)
+        if isinstance(stderr, bytes):
+            stderr = stderr.decode(errors="replace")
+        if stderr:
+            parts.append(str(stderr))
+        current = current.__cause__ or current.__context__
+    return "\n".join(parts)
+
+
+def _make_youtube_auth_warn_handler(notifier: DiscordNotifier, config: Config):
+    """Return a handler that warns on Discord at most once per run.
+
+    Fires only when a YouTube source fails with an auth/bot-check error while
+    YT_COOKIES was provided; never includes cookie material or URLs with query
+    strings in the notification.
+    """
+    warned = False
+
+    def handle(source_url: str, exc: BaseException) -> None:
+        nonlocal warned
+        if warned or _source_host_label(source_url) != "www.youtube.com":
+            return
+        if not os.environ.get("YT_COOKIES", "").strip():
+            return
+        if not _YT_AUTH_RE.search(_exception_error_text(exc).lower()):
+            return
+        warned = True
+        logger.warning(
+            "YouTube authentication failed despite configured YT_COOKIES; notifying Discord"
+        )
+        notifier.notify_warning(
+            "YouTube cookies may have expired",
+            "\u26a0\ufe0f YouTube cookies may have expired \u2014 re-export YT_COOKIES to restore YouTube sources",
+        )
+
+    return handle
+
+
 def run_pipeline(config: Config) -> int:
     notifier = DiscordNotifier(config.discord_webhook_url)
+    warn_youtube_auth = _make_youtube_auth_warn_handler(notifier, config)
     state = PipelineState.load(config.state_path)
 
     posts_today = state.posts_today()
@@ -163,6 +220,7 @@ def run_pipeline(config: Config) -> int:
                 _source_host_label(src_url),
                 _source_resolution_error_label(exc),
             )
+            warn_youtube_auth(src_url, exc)
             continue
 
         logger.info(
@@ -239,6 +297,7 @@ def run_pipeline(config: Config) -> int:
                 resolved=candidate,
             )
         except Exception as exc:
+            warn_youtube_auth(pending_source_url, exc)
             if not pending:
                 logger.error(
                     "Could not download source %s (%s)",

@@ -777,6 +777,79 @@ def test_transcribe_with_groq_splits_long_audio_and_offsets_timestamps(monkeypat
     assert len(commands) == 3
 
 
+def test_youtube_auth_warning_fires_once_with_cookies_set(monkeypatch) -> None:
+    import cloud_clipper.main as main
+
+    warnings = []
+
+    class FakeNotifier:
+        def notify_warning(self, title, message):
+            warnings.append((title, message))
+
+    monkeypatch.setenv("YT_COOKIES", "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t2098172400\tSID\tsecret-value")
+    handler = main._make_youtube_auth_warn_handler(FakeNotifier(), Config())
+
+    error = subprocess.CalledProcessError(
+        1,
+        ["yt-dlp"],
+        stderr="ERROR: [youtube] abc123: Sign in to confirm you\u2019re not a bot.",
+    )
+    handler("https://www.youtube.com/@TJRTrades", error)
+    handler("https://www.youtube.com/watch?v=abc123", error)  # must not fire twice
+
+    assert len(warnings) == 1
+    title, message = warnings[0]
+    assert "cookies may have expired" in title
+    assert "YT_COOKIES" in message
+    # Never leak cookie material or URL query strings into the notification.
+    assert "secret-value" not in message
+    assert "SID" not in message
+
+
+def test_youtube_auth_warning_requires_cookies_and_youtube_host(monkeypatch) -> None:
+    import cloud_clipper.main as main
+
+    warnings = []
+
+    class FakeNotifier:
+        def notify_warning(self, title, message):
+            warnings.append((title, message))
+
+    error = subprocess.CalledProcessError(
+        1, ["yt-dlp"], stderr="ERROR: [youtube] abc123: Sign in to confirm you\u2019re not a bot."
+    )
+
+    # Without YT_COOKIES, a bot-check failure is expected noise, not a stale-cookie alert.
+    monkeypatch.delenv("YT_COOKIES", raising=False)
+    handler = main._make_youtube_auth_warn_handler(FakeNotifier(), Config())
+    handler("https://www.youtube.com/@TJRTrades", error)
+    assert warnings == []
+
+    # Non-YouTube hosts never trigger the YouTube cookie alert.
+    monkeypatch.setenv("YT_COOKIES", "# Netscape HTTP Cookie File")
+    handler = main._make_youtube_auth_warn_handler(FakeNotifier(), Config())
+    handler("https://kick.com/tjr", error)
+    assert warnings == []
+
+    # Non-auth errors do not trigger it either.
+    other = subprocess.CalledProcessError(1, ["yt-dlp"], stderr="ERROR: HTTP Error 403: Forbidden")
+    handler("https://www.youtube.com/@TJRTrades", other)
+    assert warnings == []
+
+
+def test_exception_error_text_walks_causes_and_stderr() -> None:
+    import cloud_clipper.main as main
+
+    root = RuntimeError("cookies may have expired")
+    exc = subprocess.CalledProcessError(
+        1, ["yt-dlp"], stderr=b"Sign in to confirm you're not a bot."
+    )
+    exc.__cause__ = root
+    text = main._exception_error_text(exc)
+    assert "Sign in to confirm" in text
+    assert "cookies may have expired" in text
+
+
 def test_transcript_chunks_and_ass_subtitles(tmp_path: Path) -> None:
     words = [
         WordTiming("AI", 0.0, 0.4),
