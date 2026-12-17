@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -199,6 +200,7 @@ def test_youtube_channel_resolution_uses_rss_and_skips_shorts(monkeypatch) -> No
     )
     durations = {"short000001": 45, "long0000001": 1800}
     titles = dict(entries)
+    monkeypatch.setattr(downloader, "_youtube_channel_videos", lambda url: [])
     monkeypatch.setattr(downloader, "_youtube_feed_entries", lambda cid, limit=20: entries)
     monkeypatch.setattr(
         downloader,
@@ -215,6 +217,53 @@ def test_youtube_channel_resolution_uses_rss_and_skips_shorts(monkeypatch) -> No
     assert [item.video_id for item in resolved] == ["long0000001"]
     assert resolved[0].url == "https://www.youtube.com/watch?v=long0000001"
     assert resolved[0].duration_seconds == 1800
+
+
+def test_youtube_channel_videos_page_parses_titles_and_durations(monkeypatch) -> None:
+    import cloud_clipper.downloader as downloader
+
+    def lockup(video_id: str, title: str, badge: str) -> dict:
+        return {
+            "richItemRenderer": {
+                "content": {
+                    "lockupViewModel": {
+                        "contentId": video_id,
+                        "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+                        "metadata": {"lockupMetadataViewModel": {"title": {"content": title}}},
+                        "contentImage": {
+                            "thumbnailViewModel": {
+                                "overlays": [
+                                    {
+                                        "thumbnailBottomOverlayViewModel": {
+                                            "badges": [{"thumbnailBadgeViewModel": {"text": badge}}]
+                                        }
+                                    }
+                                ]
+                            }
+                        },
+                    }
+                }
+            }
+        }
+
+    payload = {
+        "contents": [
+            lockup("short000001", "A short", "0:45"),
+            lockup("long0000001", "A long video", "19:25"),
+        ]
+    }
+    page = "<html><script>var ytInitialData = " + json.dumps(payload) + ";</script></html>"
+    monkeypatch.setattr(downloader, "_fetch_text", lambda url, timeout=20.0: page)
+
+    resolved = resolve_source_videos(
+        "https://www.youtube.com/@TJRTrades",
+        min_duration_seconds=120,
+        max_duration_seconds=7200,
+    )
+
+    assert [item.video_id for item in resolved] == ["long0000001"]
+    assert resolved[0].title == "A long video"
+    assert resolved[0].duration_seconds == 1165
 
 
 def test_direct_youtube_source_rejects_video_below_minimum(monkeypatch) -> None:

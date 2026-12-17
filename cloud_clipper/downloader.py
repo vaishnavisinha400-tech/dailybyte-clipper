@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import html
+import json
 import logging
 import re
 import subprocess
@@ -203,6 +204,124 @@ def _youtube_page_metadata(video_id: str) -> tuple[int | None, bool, str]:
     return duration, is_live, title
 
 
+def _youtube_videos_url(source_url: str) -> str | None:
+    parts = urlsplit(source_url)
+    path = parts.path.rstrip("/")
+    if path.endswith("/videos") or path.endswith("/streams"):
+        return f"https://www.youtube.com{path}"
+    if re.fullmatch(r"/(?:@[^/]+|channel/UC[A-Za-z0-9_-]{22})", path):
+        return f"https://www.youtube.com{path}/videos"
+    return None
+
+
+def _parse_clock_duration(text: object) -> int | None:
+    if not isinstance(text, str):
+        return None
+    value = text.strip()
+    if not re.fullmatch(r"\d{1,2}:\d{2}(?::\d{2})?", value):
+        return None
+    parts = [int(part) for part in value.split(":")]
+    if len(parts) == 2:
+        return parts[0] * 60 + parts[1]
+    return parts[0] * 3600 + parts[1] * 60 + parts[2]
+
+
+def _iter_dicts(node: object):
+    if isinstance(node, dict):
+        yield node
+        for value in node.values():
+            yield from _iter_dicts(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from _iter_dicts(value)
+
+
+def _youtube_channel_videos(source_url: str) -> list[ResolvedSource]:
+    """Parse recent long-form videos from the public channel /videos page.
+
+    The page is reachable from CI hosts where feeds/videos.xml is frequently
+    rate-limited (HTTP 503). It includes titles and duration badges, so no
+    per-video watch-page request is needed.
+    """
+    videos_url = _youtube_videos_url(source_url)
+    if not videos_url:
+        return []
+
+    try:
+        page = _fetch_text(videos_url)
+    except Exception as exc:  # noqa: BLE001 - converted to a safe domain error
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+        detail = f"HTTP {status}" if status else type(exc).__name__
+        raise SourceResolutionError(f"YouTube channel videos page unavailable ({detail})") from exc
+
+    marker = "var ytInitialData = "
+    start = page.find(marker)
+    if start == -1:
+        raise SourceResolutionError("YouTube channel page layout was not recognized")
+    try:
+        data, _ = json.JSONDecoder().raw_decode(page[start + len(marker) :])
+    except json.JSONDecodeError as exc:
+        raise SourceResolutionError("YouTube channel page data was not valid JSON") from exc
+
+    resolved: list[ResolvedSource] = []
+    seen: set[str] = set()
+
+    for node in _iter_dicts(data):
+        if "lockupViewModel" in node:
+            item = node["lockupViewModel"]
+            video_id = str(item.get("contentId") or "")
+            if not _YOUTUBE_ID_RE.fullmatch(video_id) or video_id in seen:
+                continue
+            content_type = str(item.get("contentType") or "")
+            if "SHORTS" in content_type or "LIVE" in content_type:
+                continue
+            title = (
+                item.get("metadata", {})
+                .get("lockupMetadataViewModel", {})
+                .get("title", {})
+                .get("content", "Source Video")
+            )
+            duration = None
+            for badge in _iter_dicts(item.get("contentImage", {})):
+                badge_model = badge.get("thumbnailBadgeViewModel")
+                if isinstance(badge_model, dict):
+                    duration = _parse_clock_duration(badge_model.get("text"))
+                    if duration is not None:
+                        break
+            seen.add(video_id)
+            resolved.append(
+                ResolvedSource(
+                    video_id=video_id,
+                    title=str(title or "Source Video"),
+                    url=f"https://www.youtube.com/watch?v={video_id}",
+                    duration_seconds=duration,
+                )
+            )
+        elif "videoRenderer" in node:
+            item = node["videoRenderer"]
+            video_id = str(item.get("videoId") or "")
+            if not _YOUTUBE_ID_RE.fullmatch(video_id) or video_id in seen:
+                continue
+            if item.get("isLiveNow"):
+                continue
+            title_runs = item.get("title", {}).get("runs") or []
+            title = "".join(str(run.get("text", "")) for run in title_runs) or item.get(
+                "title", {}
+            ).get("simpleText", "Source Video")
+            duration = _parse_clock_duration(item.get("lengthText", {}).get("simpleText"))
+            seen.add(video_id)
+            resolved.append(
+                ResolvedSource(
+                    video_id=video_id,
+                    title=str(title or "Source Video"),
+                    url=f"https://www.youtube.com/watch?v={video_id}",
+                    duration_seconds=duration,
+                )
+            )
+
+    return resolved
+
+
 def _resolve_youtube(
     source_url: str,
     *,
@@ -232,25 +351,45 @@ def _resolve_youtube(
             )
         ]
 
-    channel_id = _youtube_channel_id(source_url)
-    entries = _youtube_feed_entries(channel_id, limit=max(limit * 3, 15))
+    page_entries: list[ResolvedSource] = []
+    try:
+        page_entries = _youtube_channel_videos(source_url)
+    except SourceResolutionError as exc:
+        logger.info("YouTube channel videos page unavailable (%s); trying RSS feed", exc)
+
+    entries = page_entries
+    source_label = "channel videos page"
     if not entries:
-        raise SourceResolutionError("YouTube RSS feed returned no videos")
+        channel_id = _youtube_channel_id(source_url)
+        feed_entries = _youtube_feed_entries(channel_id, limit=max(limit * 3, 15))
+        for video_id, title in feed_entries:
+            try:
+                duration, is_live, page_title = _youtube_page_metadata(video_id)
+            except SourceResolutionError:
+                duration, is_live, page_title = None, False, title
+            if is_live:
+                logger.info("Skipping live YouTube source %s while it is still streaming", video_id)
+                continue
+            entries.append(
+                ResolvedSource(
+                    video_id=video_id,
+                    title=page_title if page_title != "Source Video" else title,
+                    url=f"https://www.youtube.com/watch?v={video_id}",
+                    duration_seconds=duration,
+                )
+            )
+        source_label = "public RSS feed"
+
+    if not entries:
+        raise SourceResolutionError("YouTube channel returned no videos")
 
     resolved: list[ResolvedSource] = []
-    for video_id, title in entries:
-        try:
-            duration, is_live, page_title = _youtube_page_metadata(video_id)
-        except SourceResolutionError:
-            duration, is_live, page_title = None, False, title
-
-        if is_live:
-            logger.info("Skipping live YouTube source %s while it is still streaming", video_id)
-            continue
+    for candidate in entries:
+        duration = candidate.duration_seconds
         if duration is not None and duration < min_duration_seconds:
             logger.info(
                 "Skipping short YouTube source %s (%ss < %ss minimum)",
-                video_id,
+                candidate.video_id,
                 duration,
                 min_duration_seconds,
             )
@@ -258,20 +397,13 @@ def _resolve_youtube(
         if max_duration_seconds is not None and duration is not None and duration > max_duration_seconds:
             logger.info(
                 "Skipping long YouTube source %s (%ss > %ss maximum)",
-                video_id,
+                candidate.video_id,
                 duration,
                 max_duration_seconds,
             )
             continue
 
-        resolved.append(
-            ResolvedSource(
-                video_id=video_id,
-                title=page_title if page_title != "Source Video" else title,
-                url=f"https://www.youtube.com/watch?v={video_id}",
-                duration_seconds=duration,
-            )
-        )
+        resolved.append(candidate)
         if len(resolved) >= limit:
             break
 
@@ -279,7 +411,11 @@ def _resolve_youtube(
         raise SourceResolutionError(
             "YouTube channel has no recent video within the configured duration range"
         )
-    logger.info("Resolved %d YouTube source candidate(s) from the public RSS feed", len(resolved))
+    logger.info(
+        "Resolved %d YouTube source candidate(s) from the public %s",
+        len(resolved),
+        source_label,
+    )
     return resolved
 
 
