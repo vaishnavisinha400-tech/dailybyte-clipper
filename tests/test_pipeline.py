@@ -319,6 +319,32 @@ def test_youtube_cookies_env_writes_temp_cookie_file_and_never_logs(monkeypatch,
     monkeypatch.setattr(downloader.subprocess, "run", fake_run)
     downloader._probe_streams("https://www.youtube.com/watch?v=5gB_xiugdMg")
     assert any("--cookies" in cmd for cmd in commands)
+    downloader._cookie_file_path = None
+    downloader._cleanup_cookie_file()
+    assert downloader._cookie_file_path == ""
+
+
+def test_cookie_args_apply_only_to_youtube_and_cleanup_removes_file(monkeypatch) -> None:
+    import cloud_clipper.downloader as downloader
+
+    monkeypatch.setenv(
+        "YT_COOKIES",
+        "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t2098172400\tSID\tvalue\n",
+    )
+    monkeypatch.setattr(downloader, "_cookie_file_path", None)
+
+    yt_args = downloader._cookie_args("https://www.youtube.com/watch?v=5gB_xiugdMg")
+    assert len(yt_args) == 2 and yt_args[0] == "--cookies"
+    assert Path(yt_args[1]).exists()
+
+    # Non-YouTube hosts must never receive the cookie file.
+    assert downloader._cookie_args("https://kick.com/tjr/videos/abc") == []
+    assert downloader._cookie_args("https://www.instagram.com/tjr/") == []
+
+    downloader._cleanup_cookie_file()
+    assert not Path(yt_args[1]).exists()
+    # Cleanup is idempotent and safe to call repeatedly.
+    downloader._cleanup_cookie_file()
 
 
 def test_probe_streams_treats_missing_stream_as_fallback(monkeypatch) -> None:

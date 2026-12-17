@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import atexit
 import html
 import json
 import logging
@@ -142,7 +143,7 @@ def _youtube_channel_id(url: str) -> str:
             [
                 "yt-dlp",
                 "--no-warnings",
-                *_cookie_args(),
+                *_cookie_args(url),
                 "--flat-playlist",
                 "--playlist-end",
                 "1",
@@ -556,6 +557,20 @@ _DOWNLOAD_FORMATS = (
 
 _cookie_file_path: str | None = None
 
+_YT_HOST_RE = re.compile(r"(?:^|\.)(?:youtube\.com|youtu\.be)$", re.IGNORECASE)
+
+
+def _cleanup_cookie_file() -> None:
+    """Remove the temporary cookie file; safe to call more than once."""
+    global _cookie_file_path
+    if _cookie_file_path:
+        try:
+            os.remove(_cookie_file_path)
+            logger.info("Removed temporary YouTube cookie file")
+        except OSError:
+            pass
+    _cookie_file_path = ""
+
 
 def _cookie_file() -> str | None:
     """Materialize the optional YT_COOKIES secret as a Netscape cookies file.
@@ -572,18 +587,29 @@ def _cookie_file() -> str | None:
         _cookie_file_path = ""
         return None
     handle = tempfile.NamedTemporaryFile(
-        "w", suffix=".txt", delete=False, encoding="utf-8", dir=tempfile.gettempdir()
+        "w",
+        prefix="yt_cookies_",
+        suffix=".txt",
+        delete=False,
+        encoding="utf-8",
+        dir=tempfile.gettempdir(),
     )
     try:
         handle.write(cookies if cookies.startswith("#") or "\t" in cookies else "# Netscape HTTP Cookie File\n" + cookies)
     finally:
         handle.close()
     _cookie_file_path = handle.name
+    atexit.register(_cleanup_cookie_file)
     logger.info("YouTube cookies configured for yt-dlp (bot-check bypass)")
     return _cookie_file_path
 
 
-def _cookie_args() -> list[str]:
+def _cookie_args(url: str = "") -> list[str]:
+    """Cookie arguments for yt-dlp, restricted to YouTube hosts only."""
+    if url:
+        host = urlsplit(url).hostname or ""
+        if not _YT_HOST_RE.search(host):
+            return []
     path = _cookie_file()
     return ["--cookies", path] if path else []
 
@@ -622,7 +648,7 @@ def _probe_streams(url: str) -> str | None:
             [
                 "yt-dlp",
                 "--no-warnings",
-                *_cookie_args(),
+                *_cookie_args(url),
                 "--no-playlist",
                 "--simulate",
                 "--print",
@@ -663,7 +689,7 @@ def _run_download(
     cmd = [
         "yt-dlp",
         "--no-warnings",
-        *_cookie_args(),
+        *_cookie_args(url),
         "--no-playlist",
         "--match-filter",
         "duration <= {}".format(max_duration_seconds),

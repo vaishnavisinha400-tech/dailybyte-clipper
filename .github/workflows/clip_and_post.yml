@@ -91,6 +91,10 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run || 'false' }}
         run: python -m cloud_clipper.main
 
+      - name: Remove temporary YouTube cookie file
+        if: ${{ always() }}
+        run: rm -f "${RUNNER_TEMP}"/yt_cookies_*.txt /tmp/yt_cookies_*.txt
+
       - name: Commit updated state
         if: ${{ inputs.dry_run != 'true' && inputs.diagnose != 'true' }}
         run: |
