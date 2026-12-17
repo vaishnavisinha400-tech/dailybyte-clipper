@@ -65,6 +65,7 @@ class Config:
     content_rewards_cookie: str = os.getenv("CONTENT_REWARDS_COOKIE", "")
     content_rewards_bearer: str = os.getenv("CONTENT_REWARDS_BEARER", "")
     content_rewards_campaigns_endpoint: str = os.getenv("CONTENT_REWARDS_CAMPAIGNS_ENDPOINT", "")
+    content_rewards_submit_endpoint: str = os.getenv("CONTENT_REWARDS_SUBMIT_ENDPOINT", "")
 
     # Pin processing to the joined TJR campaign; these non-secret values are
     # overridable in deployment environments without changing older settings.

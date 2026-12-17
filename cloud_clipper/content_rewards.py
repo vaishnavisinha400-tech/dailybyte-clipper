@@ -169,10 +169,12 @@ class ContentRewardsClient:
         bearer: str = "",
         timeout: int = 25,
         campaigns_endpoint: str = "",
+        submit_endpoint: str = "",
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
         self.campaigns_endpoint = campaigns_endpoint.strip() if campaigns_endpoint else ""
+        self.submit_endpoint = submit_endpoint.strip() if submit_endpoint else ""
         self.session = requests.Session()
         self.session.headers.update(
             {
@@ -309,7 +311,14 @@ class ContentRewardsClient:
         return ranked
 
     def submit_clip(self, campaign_id: str, reel_url: str) -> bool:
-        url = f"{self.base_url}/api/campaigns/{campaign_id}/submissions"
+        if self.submit_endpoint:
+            url = self.submit_endpoint.rstrip("/")
+            # Ensure the URL has the right format: base + /campaigns/{id}/submissions
+            if not url.endswith("/campaigns/") and "/campaigns/" not in url:
+                # If custom submit endpoint doesn't contain campaign path, construct it
+                url = f"{url}/campaigns/{campaign_id}/submissions"
+        else:
+            url = f"{self.base_url}/api/campaigns/{campaign_id}/submissions"
         resp = self.session.post(
             url,
             json={"platform": "instagram", "url": reel_url},

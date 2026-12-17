@@ -375,8 +375,22 @@ def run_pipeline(config: Config) -> int:
             "Manual Content Rewards Submission Needed",
             f"Reel published at {reel_permalink}, but auto-submit failed: {exc}",
         )
+        # Alert on Discord when submission fails
+        if config.discord_webhook_url:
+            notifier.notify_error(
+                "Content Rewards Submission Failed",
+                f"Reel published at {reel_permalink} for campaign '{selected_campaign.title}'. Auto-submit failed: {exc}. "
+                f"Please manually submit within 30 minutes at the Content Rewards dashboard.",
+            )
     except Exception as exc:
         logger.warning("Auto-submit failed: %s", exc)
+        # Alert on Discord when submission fails unexpectedly
+        if config.discord_webhook_url:
+            notifier.notify_error(
+                "Content Rewards Submission Failed",
+                f"Reel published at {reel_permalink} for campaign '{selected_campaign.title}'. "
+                f"Auto-submit raised unexpected error: {exc}. Please manually submit within 30 minutes.",
+            )
 
     state.record_post(
         source_id=downloaded.source_id,
