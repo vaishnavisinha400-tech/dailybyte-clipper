@@ -673,7 +673,8 @@ def _run_download(
     else:
         cmd += ["-f", _DOWNLOAD_FORMATS, "--merge-output-format", "mp4"]
     cmd += ["-o", output_template, url]
-    subprocess.run(cmd, check=True)
+    # Capture output so callers can inspect the failure reason safely.
+    subprocess.run(cmd, check=True, capture_output=True, text=True)
 
 
 def download_source(
