@@ -191,11 +191,16 @@ def run_pipeline(config: Config) -> int:
 
     work_dir = Path(config.work_dir)
     if config.dry_run:
+        duration_label = (
+            f"{selected_resolved.duration_seconds}s"
+            if selected_resolved.duration_seconds is not None
+            else "unknown duration"
+        )
         logger.info(
-            "[DRY RUN] Would process source %s '%s' (%ss) on %s for campaign '%s' (%s, selected via %s source); no download, render, publish, submission, or state mutation performed",
+            "[DRY RUN] Would process source %s '%s' (%s) on %s for campaign '%s' (%s, selected via %s source); no download, render, publish, submission, or state mutation performed",
             selected_resolved.video_id,
             selected_resolved.title,
-            selected_resolved.duration_seconds if selected_resolved.duration_seconds is not None else "unknown",
+            duration_label,
             _source_host_label(selected_resolved.url),
             selected_campaign.title,
             selected_campaign.rpm_label,

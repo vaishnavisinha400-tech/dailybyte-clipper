@@ -7,6 +7,7 @@ import html
 import logging
 import re
 import subprocess
+import time
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from functools import lru_cache
@@ -71,16 +72,18 @@ def _is_kick(url: str) -> bool:
 @lru_cache(maxsize=128)
 def _fetch_text(url: str, timeout: float = 20.0) -> str:
     """GET a public page as a browser would; cached to avoid duplicate requests."""
-    response = requests.get(
-        url,
-        headers={
-            "User-Agent": _BROWSER_UA,
-            "Accept-Language": "en-US,en;q=0.9",
-        },
-        timeout=timeout,
-    )
-    response.raise_for_status()
-    return response.text
+    headers = {
+        "User-Agent": _BROWSER_UA,
+        "Accept-Language": "en-US,en;q=0.9",
+    }
+    for attempt in range(2):
+        response = requests.get(url, headers=headers, timeout=timeout)
+        if response.status_code in (429, 500, 502, 503, 504) and attempt == 0:
+            time.sleep(1.5)
+            continue
+        response.raise_for_status()
+        return response.text
+    raise RuntimeError("unreachable")
 
 
 def _youtube_video_id(url: str) -> str | None:
@@ -114,8 +117,11 @@ def _youtube_channel_id(url: str) -> str:
             f"YouTube channel page unavailable ({type(exc).__name__})"
         ) from exc
 
-    match = re.search(r'"(?:channelId|externalId)"\s*:\s*"(UC[A-Za-z0-9_-]{22})"', page)
+    match = re.search(r'"externalId"\s*:\s*"(UC[A-Za-z0-9_-]{22})"', page)
+    if not match:
+        match = re.search(r'"channelId"\s*:\s*"(UC[A-Za-z0-9_-]{22})"', page)
     if match:
+        logger.info("Resolved YouTube channel id %s for %s", match.group(1), _host(url))
         return match.group(1)
 
     # Last resort: ask yt-dlp to identify the channel (it may be blocked on CI IPs).
@@ -153,9 +159,9 @@ def _youtube_feed_entries(channel_id: str, limit: int = 20) -> tuple[tuple[str, 
     try:
         payload = _fetch_text(feed_url, timeout=20.0)
     except Exception as exc:  # noqa: BLE001 - converted to a safe domain error
-        raise SourceResolutionError(
-            f"YouTube RSS feed unavailable ({type(exc).__name__})"
-        ) from exc
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+        detail = f"HTTP {status}" if status else type(exc).__name__
+        raise SourceResolutionError(f"YouTube RSS feed unavailable ({detail})") from exc
 
     try:
         root = ET.fromstring(payload)
@@ -190,8 +196,10 @@ def _youtube_page_metadata(video_id: str) -> tuple[int | None, bool, str]:
     title = "Source Video"
     title_match = re.search(r"<title>(.*?)</title>", page, re.DOTALL)
     if title_match:
-        title = html.unescape(title_match.group(1)).strip()
-        title = re.sub(r"\s+-\s+YouTube$", "", title).strip() or "Source Video"
+        cleaned = html.unescape(title_match.group(1)).strip()
+        cleaned = re.sub(r"\s+-\s+YouTube$", "", cleaned).strip()
+        if cleaned and cleaned not in {"YouTube", "- YouTube"}:
+            title = cleaned
     return duration, is_live, title
 
 
@@ -259,7 +267,7 @@ def _resolve_youtube(
         resolved.append(
             ResolvedSource(
                 video_id=video_id,
-                title=page_title or title,
+                title=page_title if page_title != "Source Video" else title,
                 url=f"https://www.youtube.com/watch?v={video_id}",
                 duration_seconds=duration,
             )
