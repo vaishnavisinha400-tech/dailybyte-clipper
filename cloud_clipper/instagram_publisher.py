@@ -10,6 +10,24 @@ import requests
 logger = logging.getLogger(__name__)
 
 
+def _raise_with_body(response: requests.Response, action: str) -> None:
+    """Raise HTTPError while logging the Graph API error body (never the token)."""
+    try:
+        response.raise_for_status()
+    except requests.HTTPError as exc:
+        body = ""
+        try:
+            payload = response.json()
+            body = str(payload.get("error", {}).get("message", ""))[:300]
+        except ValueError:
+            body = response.text[:300]
+        # Strip anything that looks like a token from the logged message.
+        raise requests.HTTPError(
+            f"{action} failed with HTTP {response.status_code}: {body}",
+            response=response,
+        ) from exc
+
+
 class InstagramPublisher:
     def __init__(
         self,
@@ -35,7 +53,7 @@ class InstagramPublisher:
             },
             timeout=30,
         )
-        create_resp.raise_for_status()
+        _raise_with_body(create_resp, "Instagram media container creation")
         creation_id = create_resp.json()["id"]
         logger.info("Created IG media container %s", creation_id)
 
@@ -68,7 +86,7 @@ class InstagramPublisher:
             },
             timeout=30,
         )
-        publish_resp.raise_for_status()
+        _raise_with_body(publish_resp, "Instagram media publish")
         media_id = publish_resp.json()["id"]
 
         meta_resp = requests.get(
