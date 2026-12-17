@@ -100,6 +100,10 @@ def detect_speaker_crop_x(
     import cv2
 
     default_x = max(0, (frame_width - crop_width) // 2)
+    if not hasattr(cv2, "CascadeClassifier"):
+        # OpenCV 5+ removed the Haar cascade API; a centered crop is the safe fallback.
+        logger.warning("OpenCV face cascades unavailable; using centered crop")
+        return default_x
     cap = cv2.VideoCapture(str(video_path))
     if not cap.isOpened():
         return default_x
