@@ -35,13 +35,12 @@ class ContentRewardsAuthManager:
     Handles:
     - Loading saved session state from file
     - Fallback to CONTENT_REWARDS_COOKIE secret
-    - Session validation against API
+    - Session validation against API (configurable endpoint)
     - Auto re-authentication via Playwright
     - CAPTCHA/OAuth block detection
     """
 
     LOGIN_URL = "https://contentrewards.com/login"
-    VALIDATION_URL = "https://contentrewards.com/api/user"  # Lightweight endpoint
 
     def __init__(
         self,
@@ -61,7 +60,26 @@ class ContentRewardsAuthManager:
             headless: Run browser in headless mode
             timeout_ms: Default timeout for Playwright operations
         """
-        self.cookie_secret = cookie_secret or os.getenv("CONTENT_REWARDS_COOKIE", "")
+        # Check for CONTENT_REWARDS_COOKIE; if masked/absent, try hydrating from
+        # CONTENT_REWARDS_STATE_JSON (useful in CI where cookie secrets are masked).
+        raw_cookie = cookie_secret or os.getenv("CONTENT_REWARDS_COOKIE", "")
+        if raw_cookie.startswith("***") or not raw_cookie:
+            state_json = os.getenv("CONTENT_REWARDS_STATE_JSON")
+            if state_json:
+                import json as _json
+                try:
+                    state = _json.loads(state_json)
+                    # Write the parsed state to the state_path for this session
+                    state_path_val = state_path or os.getenv("CONTENT_REWARDS_STATE_PATH", "data/content-rewards-state.json")
+                    Path(state_path_val).parent.mkdir(parents=True, exist_ok=True)
+                    with open(state_path_val, "w", encoding="utf-8") as f:
+                        _json.dump(state, f, indent=2)
+                    logger.info("Hydrated CONTENT_REWARDS_STATE_JSON to %s", state_path_val)
+                    raw_cookie = ""  # cookie_secret will be empty; state file has the cookies
+                except (json.JSONDecodeError, OSError) as e:
+                    logger.warning("Failed to parse CONTENT_REWARDS_STATE_JSON: %s", e)
+
+        self.cookie_secret = raw_cookie
         self.base_url = base_url.rstrip("/")
         self.headless = headless
         self.timeout_ms = timeout_ms
@@ -70,6 +88,12 @@ class ContentRewardsAuthManager:
         self.state_path = Path(
             state_path or os.getenv("CONTENT_REWARDS_STATE_PATH", "data/content-rewards-state.json")
         )
+        # Configurable validation endpoint; defaults to /api/user but can be overridden
+        # to probe a different authenticated route if /api/user returns 404.
+        self.validate_endpoint = os.getenv("CONTENT_REWARDS_VALIDATE_ENDPOINT", "")
+        if not self.validate_endpoint:
+            self.validate_endpoint = "https://contentrewards.com/api/user"
+
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
 
         self._browser: Browser | None = None
@@ -195,13 +219,18 @@ class ContentRewardsAuthManager:
         return {"Cookie": "; ".join(cookie_parts)} if cookie_parts else {}
 
     async def _validate_session(self, session: SessionData) -> bool:
-        """Validate session against Content Rewards API."""
+        """Validate session against Content Rewards API.
+
+        Treats 404 on the validation endpoint as "endpoint unconfirmed" rather than
+        "expired cookie" — if we have non-empty cookies/storage_state, a 404 may mean
+        the probe path doesn't exist, not that the session is invalid.
+        """
         try:
             import httpx
 
             async with httpx.AsyncClient(timeout=10.0) as client:
                 resp = await client.get(
-                    f"{self.base_url}/api/user",
+                    self.validate_endpoint,
                     headers={**session.headers, "Accept": "application/json"},
                     follow_redirects=True,
                 )
@@ -214,6 +243,16 @@ class ContentRewardsAuthManager:
                     return False
                 elif resp.status_code in (401, 403):
                     return False
+                elif resp.status_code == 404:
+                    # 404 on a guessed probe endpoint is not a session expiry signal
+                    # if we have real cookies or saved state. Log and treat as unconfirmed.
+                    logger.warning(
+                        "Session validation returned HTTP 404 for %s — treating as endpoint unconfirmed, not expired",
+                        self.validate_endpoint,
+                    )
+                    # If we have actual cookies/state, don't immediately reject; allow
+                    # the caller to proceed with the session. If no cookies/state, still fail.
+                    return bool(session.cookies or session.storage_state.get("cookies"))
                 else:
                     logger.warning("Session validation returned HTTP %d", resp.status_code)
                     return False

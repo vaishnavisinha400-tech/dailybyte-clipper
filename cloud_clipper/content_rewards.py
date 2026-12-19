@@ -220,7 +220,9 @@ class ContentRewardsClient:
             or self.session.headers.get("Authorization")
         ):
             raise SessionExpiredError(
-                "Missing CONTENT_REWARDS_COOKIE and CONTENT_REWARDS_BEARER."
+                "Missing CONTENT_REWARDS_COOKIE and CONTENT_REWARDS_BEARER. "
+                "Set CONTENT_REWARDS_COOKIE or CONTENT_REWARDS_BEARER env vars, "
+                "or ensure a saved state file exists at CONTENT_REWARDS_STATE_PATH."
             )
 
         # Build endpoint list: custom endpoint first, then common fallbacks

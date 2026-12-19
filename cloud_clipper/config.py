@@ -67,6 +67,8 @@ class Config:
     content_rewards_campaigns_endpoint: str = os.getenv("CONTENT_REWARDS_CAMPAIGNS_ENDPOINT", "")
     content_rewards_submit_endpoint: str = os.getenv("CONTENT_REWARDS_SUBMIT_ENDPOINT", "")
     content_rewards_state_path: str = os.getenv("CONTENT_REWARDS_STATE_PATH", "data/content-rewards-state.json")
+    # Allow CI to inject pre-exported state JSON when CONTENT_REWARDS_COOKIE is masked
+    content_rewards_state_json: str | None = os.getenv("CONTENT_REWARDS_STATE_JSON", None)
 
     # Pin processing to the joined TJR campaign; these non-secret values are
     # overridable in deployment environments without changing older settings.
