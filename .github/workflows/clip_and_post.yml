@@ -120,13 +120,8 @@ jobs:
         if: ${{ inputs.dry_run != 'true' && inputs.diagnose != 'true' && github.event_name != 'pull_request' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CONTENT_REWARDS_STATE_JSON: ${{ secrets.CONTENT_REWARDS_STATE_JSON }}
-          CONTENT_REWARDS_COOKIE: ${{ secrets.CONTENT_REWARDS_COOKIE }}
         run: |
           if [ -f data/content-rewards-state.json ]; then
-            # Authenticate gh CLI with GITHUB_TOKEN
-            echo "$GITHUB_TOKEN" | gh auth login --with-token
-            # Sync using Python script
             python scripts/sync-cr-cookie.py
           fi
 

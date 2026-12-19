@@ -65,20 +65,8 @@ def main():
     cookie_string = "; ".join(cookie_parts)
     print(f"[sync-cr-cookie] Successfully extracted {len(cookies)} cookie(s)")
 
-    # Authenticate gh CLI with GITHUB_TOKEN
-    github_token = os.environ.get("GITHUB_TOKEN")
-    if github_token:
-        try:
-            subprocess.run(
-                ["gh", "auth", "login", "--with-token"],
-                input=github_token,
-                capture_output=True,
-                text=True,
-                check=True,
-            )
-            print("[sync-cr-cookie] Authenticated gh CLI with GITHUB_TOKEN")
-        except subprocess.CalledProcessError as e:
-            print(f"[ERROR] Failed to authenticate gh CLI: {e.stderr}")
+    # Note: GITHUB_TOKEN env var is automatically used by gh CLI for authentication
+    # The actions: write permission at job level should allow secret creation
 
     # 1. Set CONTENT_REWARDS_COOKIE
     if not run_gh_secret_set("CONTENT_REWARDS_COOKIE", cookie_string):
