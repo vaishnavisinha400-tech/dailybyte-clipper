@@ -31,6 +31,9 @@ jobs:
   clip-and-post:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    permissions:
+      contents: write
+      actions: write
 
     steps:
       - name: Checkout repository
@@ -54,6 +57,11 @@ jobs:
           pip install -r requirements-cloud.txt
           pip install --upgrade yt-dlp
           yt-dlp --version
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
 
       - name: Install Playwright browsers
         run: |
