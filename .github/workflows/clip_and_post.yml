@@ -118,64 +118,51 @@ jobs:
 
       - name: Sync Content Rewards state to secrets
         if: ${{ inputs.dry_run != 'true' && inputs.diagnose != 'true' && github.event_name != 'pull_request' }}
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const fs = require('fs');
-            const statePath = 'data/content-rewards-state.json';
-            if (!fs.existsSync(statePath)) {
-              core.info('[sync-cr-cookie] State file not found, skipping');
-              process.exit(0);
-            }
-            const stateData = JSON.parse(fs.readFileSync(statePath, 'utf8'));
-            const cookies = stateData.cookies || [];
-            if (!Array.isArray(cookies) || cookies.length === 0) {
-              core.info('[sync-cr-cookie] No cookies found, skipping');
-              process.exit(0);
-            }
-            // Format cookie string
-            const cookieString = cookies
-              .filter(c => c && c.name && c.value)
-              .map(c => `${c.name}=${c.value}`)
-              .join('; ');
-            if (!cookieString) {
-              core.info('[sync-cr-cookie] Extracted cookie string is empty, skipping');
-              process.exit(0);
-            }
-            // Set CONTENT_REWARDS_COOKIE
-            try {
-              const { GitHub } = require('@actions/github');
-              const octokit = new GitHub({ auth: process.env.GITHUB_TOKEN });
-              await octokit.rest.repos.createOrUpdateSecret({
-                owner: 'vaishnavisinha400-tech',
-                repo: 'dailybyte-clipper',
-                secret_name: 'CONTENT_REWARDS_COOKIE',
-                encrypted_value: Buffer.from(cookieString).toString('base64'),
-                key_location: 'repository'
-              });
-              core.info('[sync-cr-cookie] Set CONTENT_REWARDS_COOKIE secret successfully');
-            } catch (err) {
-              core.error(`[sync-cr-cookie] Failed to set CONTENT_REWARDS_COOKIE: ${err.message}`);
-              process.exit(1);
-            }
-            // Set CONTENT_REWARDS_STATE_JSON
-            try {
-              const { GitHub } = require('@actions/github');
-              const octokit = new GitHub({ auth: process.env.GITHUB_TOKEN });
-              const stateJson = JSON.stringify(stateData);
-              await octokit.rest.repos.createOrUpdateSecret({
-                owner: 'vaishnavisinha400-tech',
-                repo: 'dailybyte-clipper',
-                secret_name: 'CONTENT_REWARDS_STATE_JSON',
-                encrypted_value: Buffer.from(stateJson).toString('base64'),
-                key_location: 'repository'
-              });
-              core.info('[sync-cr-cookie] Set CONTENT_REWARDS_STATE_JSON secret successfully');
-            } catch (err) {
-              core.error(`[sync-cr-cookie] Failed to set CONTENT_REWARDS_STATE_JSON: ${err.message}`);
-              process.exit(1);
-            }
-            core.log('[sync-cr-cookie] Done!');
+        run: |
+          if [ -f data/content-rewards-state.json ]; then
+            # Read the state file
+            STATE=$(cat data/content-rewards-state.json)
+            COOKIES=$(echo "$STATE" | python3 -c "import sys,json; d=json.load(sys.stdin); print('; '.join([f'{c[\"name\"]}={c[\"value\"]}' for c in d.get('cookies',[]) if c and c.get('name') and c.get('value')]))" 2>/dev/null || echo "")
+            if [ -z "$COOKIES" ]; then
+              echo "[sync-cr-cookie] No cookies found, skipping"
+              exit 0
+            fi
+            echo "[sync-cr-cookie] Extracted $(echo "$COOKIES" | tr ';' '\n' | wc -l | tr -d ' ') cookie(s)"
+
+            # Set CONTENT_REWARDS_COOKIE using GitHub API
+            # Use the built-in GITHUB_TOKEN which has permissions from the workflow's permissions block
+            API_RESPONSE=$(curl -s -X PUT \
+              -H "Authorization: Bearer $GITHUB_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              -d "{\"encrypted_value\":\"$(echo -n "$COOKIES" | base64)\",\"key_location\":\"repository\"}" \
+              "https://api.github.com/repos/vaishnavisinha400-tech/dailybyte-clipper/actions/secrets/CONTENT_REWARDS_COOKIE")
+
+            COOKIE_STATUS=$(echo "$API_RESPONSE" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('status', 'unknown'))" 2>/dev/null || echo "unknown")
+            if [ "$COOKIE_STATUS" = "200" ] || [ "$COOKIE_STATUS" = "201" ]; then
+              echo "[sync-cr-cookie] Set CONTENT_REWARDS_COOKIE secret successfully"
+            else
+              echo "[sync-cr-cookie] Failed to set CONTENT_REWARDS_COOKIE: $API_RESPONSE"
+              exit 1
+            fi
+
+            # Set CONTENT_REWARDS_STATE_JSON using GitHub API
+            STATE_JSON=$(cat data/content-rewards-state.json)
+            API_RESPONSE2=$(curl -s -X PUT \
+              -H "Authorization: Bearer $GITHUB_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              -d "{\"encrypted_value\":\"$(echo -n "$STATE_JSON" | base64)\",\"key_location\":\"repository\"}" \
+              "https://api.github.com/repos/vaishnavisinha400-tech/dailybyte-clipper/actions/secrets/CONTENT_REWARDS_STATE_JSON")
+
+            STATE_STATUS=$(echo "$API_RESPONSE2" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('status', 'unknown'))" 2>/dev/null || echo "unknown")
+            if [ "$STATE_STATUS" = "200" ] || [ "$STATE_STATUS" = "201" ]; then
+              echo "[sync-cr-cookie] Set CONTENT_REWARDS_STATE_JSON secret successfully"
+            else
+              echo "[sync-cr-cookie] Failed to set CONTENT_REWARDS_STATE_JSON: $API_RESPONSE2"
+              exit 1
+            fi
+          fi
 
       - name: Remove temporary YouTube cookie file
         if: ${{ always() }}
