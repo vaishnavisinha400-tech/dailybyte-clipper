@@ -46,8 +46,6 @@ class ContentRewardsAuthManager:
     def __init__(
         self,
         *,
-        email: str | None = None,
-        password: str | None = None,
         cookie_secret: str | None = None,
         state_path: str | None = None,
         base_url: str = "https://contentrewards.com",
@@ -57,16 +55,12 @@ class ContentRewardsAuthManager:
         """Initialize the auth manager.
 
         Args:
-            email: CONTENT_REWARDS_EMAIL secret (required for re-auth)
-            password: CONTENT_REWARDS_PASSWORD secret (required for re-auth)
             cookie_secret: CONTENT_REWARDS_COOKIE secret (fallback)
             state_path: Path to storage state file (default from env or data/content-rewards-state.json)
             base_url: Content Rewards base URL
             headless: Run browser in headless mode
             timeout_ms: Default timeout for Playwright operations
         """
-        self.email = email or os.getenv("CONTENT_REWARDS_EMAIL", "")
-        self.password = password or os.getenv("CONTENT_REWARDS_PASSWORD", "")
         self.cookie_secret = cookie_secret or os.getenv("CONTENT_REWARDS_COOKIE", "")
         self.base_url = base_url.rstrip("/")
         self.headless = headless
@@ -78,8 +72,8 @@ class ContentRewardsAuthManager:
         )
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
 
-        self._browser = None
-        self._context = None
+        self._browser: Browser | None = None
+        self._context: BrowserContext | None = None
 
     async def __aenter__(self) -> ContentRewardsAuthManager:
         return self
@@ -124,15 +118,14 @@ class ContentRewardsAuthManager:
             logger.info("CONTENT_REWARDS_COOKIE secret invalid or expired")
 
         # Try 3: Re-authenticate via Playwright
-        if not self.email or not self.password:
-            raise SessionValidationError(
-                "No valid session found and CONTENT_REWARDS_EMAIL/PASSWORD not configured for re-auth"
-            )
-
-        logger.info("Attempting automated re-authentication via Playwright")
-        session = await self._reauthenticate()
-        await self._save_state(session.storage_state)
-        return session
+        # Content Rewards is passwordless (6-digit OTP / Google OAuth).
+        # If no saved state and no cookie, we simply cannot authenticate
+        # automatically — the user must manually log in and update secrets.
+        raise SessionValidationError(
+            "No valid session found. Content Rewards is passwordless; "
+            "ensure CONTENT_REWARDS_COOKIE is set or a saved state file exists. "
+            "See: https://contentrewards.com/login"
+        )
 
     async def _try_load_saved_state(self) -> SessionData | None:
         """Load session from saved storage state file."""
@@ -228,207 +221,6 @@ class ContentRewardsAuthManager:
             logger.warning("Session validation error: %s", e)
             return False
 
-    async def _reauthenticate(self) -> SessionData:
-        """Perform automated login via Playwright."""
-        # Lazy import to avoid ImportError in environments without playwright
-        from playwright.async_api import async_playwright
-
-        if not self.email or not self.password:
-            raise SessionValidationError("Email and password required for re-authentication")
-
-        playwright = await async_playwright().start()
-        try:
-            self._browser = await playwright.chromium.launch(headless=self.headless)
-            self._context = await self._browser.new_context(
-                viewport={"width": 1280, "height": 720},
-                user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-            )
-
-            page = await self._context.new_page()
-
-            # Navigate to login page
-            await page.goto(self.LOGIN_URL, wait_until="networkidle", timeout=self.timeout_ms)
-
-            # Check for CAPTCHA/OAuth blocks before filling
-            if await self._is_blocked(page):
-                raise AuthenticationBlockedError(
-                    "Login page shows CAPTCHA, 2FA, or OAuth challenge. "
-                    "Automated login cannot proceed. Please log in manually and update secrets."
-                )
-
-            # Fill credentials
-            await self._fill_login_form(page)
-
-            # Wait for login to complete
-            await self._wait_for_login(page)
-
-            # Final block check after login attempt
-            if await self._is_blocked(page):
-                raise AuthenticationBlockedError(
-                    "Post-login challenge detected (CAPTCHA/2FA/OAuth). "
-                    "Automated login cannot complete. Please log in manually and update secrets."
-                )
-
-            # Get storage state
-            storage_state = await self._context.storage_state()
-
-            # Extract cookies and headers
-            cookies = storage_state.get("cookies", [])
-            headers = self._build_headers_from_cookies(cookies)
-
-            return SessionData(
-                cookies=cookies,
-                headers=headers,
-                storage_state=storage_state,
-            )
-        finally:
-            await self.close()
-            await playwright.stop()
-
-    async def _fill_login_form(self, page, email_selectors_override=None, password_selectors_override=None) -> None:
-        """Fill login form with credentials."""
-        # Try common selectors for email/password fields
-        email_selectors = email_selectors_override or [
-            'input[type="email"]',
-            'input[name="email"]',
-            'input[id="email"]',
-            'input[autocomplete="email"]',
-        ]
-        password_selectors = password_selectors_override or [
-            'input[type="password"]',
-            'input[name="password"]',
-            'input[id="password"]',
-            'input[autocomplete="current-password"]',
-        ]
-
-        email_filled = False
-        for selector in email_selectors:
-            try:
-                await page.fill(selector, self.email, timeout=5000)
-                email_filled = True
-                break
-            except Exception:
-                continue
-
-        if not email_filled:
-            raise SessionValidationError("Could not find email input field on login page")
-
-        password_filled = False
-        for selector in password_selectors:
-            try:
-                await page.fill(selector, self.password, timeout=5000)
-                password_filled = True
-                break
-            except Exception:
-                continue
-
-        if not password_filled:
-            raise SessionValidationError("Could not find password input field on login page")
-
-        # Submit form - try common submit selectors
-        submit_selectors = [
-            'button[type="submit"]',
-            'input[type="submit"]',
-            'button:has-text("Sign in")',
-            'button:has-text("Log in")',
-            'button:has-text("Login")',
-            'button:has-text("Continue")',
-        ]
-
-        submitted = False
-        for selector in submit_selectors:
-            try:
-                await page.click(selector, timeout=5000)
-                submitted = True
-                break
-            except Exception:
-                continue
-
-        if not submitted:
-            # Try pressing Enter on password field
-            try:
-                await page.press(password_selectors[0], "Enter", timeout=5000)
-                submitted = True
-            except Exception:
-                pass
-
-        if not submitted:
-            raise SessionValidationError("Could not find or click login submit button")
-
-    async def _wait_for_login(self, page) -> None:
-        """Wait for login to complete by checking for navigation or success indicators."""
-        try:
-            # Wait for navigation away from login page or for a logged-in indicator
-            await page.wait_for_url(
-                lambda url: "login" not in url.lower(),
-                timeout=self.timeout_ms,
-            )
-        except Exception:
-            # Fallback: wait for network idle and check for logged-in elements
-            await page.wait_for_load_state("networkidle", timeout=self.timeout_ms)
-
-            # Check if still on login page
-            if "login" in page.url.lower():
-                # Check for error messages
-                error_text = await page.text_content("body")
-                if error_text and any(
-                    keyword in error_text.lower()
-                    for keyword in ["invalid", "incorrect", "wrong", "failed", "error"]
-                ):
-                    raise SessionValidationError(f"Login failed: {error_text[:200]}")
-                raise SessionValidationError("Login did not complete - still on login page")
-
-    async def _is_blocked(self, page) -> bool:
-        """Check if page shows CAPTCHA, 2FA, or OAuth challenge."""
-        try:
-            content = await page.content()
-            content_lower = content.lower()
-
-            # CAPTCHA indicators
-            captcha_indicators = [
-                "captcha",
-                "recaptcha",
-                "hcaptcha",
-                "turnstile",
-                "verify you are human",
-                "prove you're human",
-                "cloudflare",
-                "challenge",
-            ]
-
-            # 2FA indicators
-            twofa_indicators = [
-                "two-factor",
-                "2fa",
-                "two factor",
-                "authenticator",
-                "verification code",
-                "enter code",
-                "backup code",
-            ]
-
-            # OAuth indicators
-            oauth_indicators = [
-                "continue with google",
-                "sign in with google",
-                "continue with github",
-                "sign in with github",
-                "oauth",
-                "sso",
-                "single sign-on",
-            ]
-
-            all_indicators = captcha_indicators + twofa_indicators + oauth_indicators
-
-            for indicator in all_indicators:
-                if indicator in content_lower:
-                    logger.warning("Detected block indicator: %s", indicator)
-                    return True
-
-            return False
-        except Exception:
-            return False
-
     async def _save_state(self, storage_state: dict[str, Any]) -> None:
         """Save storage state to file."""
         try:
@@ -441,8 +233,6 @@ class ContentRewardsAuthManager:
 
 async def create_auth_manager(
     *,
-    email: str | None = None,
-    password: str | None = None,
     cookie_secret: str | None = None,
     state_path: str | None = None,
     base_url: str = "https://contentrewards.com",
@@ -450,8 +240,6 @@ async def create_auth_manager(
 ) -> ContentRewardsAuthManager:
     """Factory function to create a configured ContentRewardsAuthManager."""
     return ContentRewardsAuthManager(
-        email=email,
-        password=password,
         cookie_secret=cookie_secret,
         state_path=state_path,
         base_url=base_url,

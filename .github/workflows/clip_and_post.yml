@@ -74,9 +74,13 @@ jobs:
           done
 
       - name: Restore Content Rewards state
-        if: ${{ inputs.diagnose != 'true' && secrets.CONTENT_REWARDS_STATE_JSON != '' }}
+        if: ${{ inputs.diagnose != 'true' }}
+        env:
+          CONTENT_REWARDS_STATE_JSON: ${{ secrets.CONTENT_REWARDS_STATE_JSON }}
         run: |
-          echo "${{ secrets.CONTENT_REWARDS_STATE_JSON }}" > data/content-rewards-state.json
+          if [ -n "$CONTENT_REWARDS_STATE_JSON" ]; then
+            echo "$CONTENT_REWARDS_STATE_JSON" > data/content-rewards-state.json
+          fi
 
       - name: Run Cloud Clipper Pipeline
         if: ${{ inputs.diagnose != 'true' }}
@@ -85,8 +89,6 @@ jobs:
           CONTENT_REWARDS_COOKIE: ${{ secrets.CONTENT_REWARDS_COOKIE }}
           CONTENT_REWARDS_BEARER: ${{ secrets.CONTENT_REWARDS_BEARER }}
           CONTENT_REWARDS_CAMPAIGNS_ENDPOINT: ${{ secrets.CONTENT_REWARDS_CAMPAIGNS_ENDPOINT }}
-          CONTENT_REWARDS_EMAIL: ${{ secrets.CONTENT_REWARDS_EMAIL }}
-          CONTENT_REWARDS_PASSWORD: ${{ secrets.CONTENT_REWARDS_PASSWORD }}
           CONTENT_REWARDS_STATE_PATH: data/content-rewards-state.json
           TARGET_CAMPAIGN_NAME: ${{ vars.TARGET_CAMPAIGN_NAME || 'TJR $100,000 Clipping Campaign' }}
           TARGET_CAMPAIGN_ID: ${{ vars.TARGET_CAMPAIGN_ID || 'a2730f07-3202-4e24-8b92-9d7a34e29383' }}
