@@ -10,7 +10,7 @@ GITHUB_API = "https://api.github.com"
 REPO = "vaishnavisinha400-tech/dailybyte-clipper"
 
 
-def github_api(method: str, endpoint: str, headers: dict = None, data: str = None) -> tuple:
+def github_api(method: str, endpoint: str, headers: dict = None, data: bytes = None) -> tuple:
     """Make a GitHub API call."""
     url = f"{GITHUB_API}{endpoint}"
     if headers is None:
@@ -84,12 +84,12 @@ def main():
     print(f"[sync-cr-cookie] Successfully extracted {len(cookies)} cookie(s)")
 
     # 1. Set CONTENT_REWARDS_COOKIE
-    if not set_github_secret("CONTENT_REWARDS_COOKIE", cookie_string):
+    if not set_github_secret("CONTENT_REWARDS_COOKIE", cookie_string.encode("utf-8")):
         sys.exit(1)
 
     # 2. Set CONTENT_REWARDS_STATE_JSON
-    state_json_str = json.dumps(state_data)
-    if not set_github_secret("CONTENT_REWARDS_STATE_JSON", state_json_str):
+    state_json_bytes = json.dumps(state_data).encode("utf-8")
+    if not set_github_secret("CONTENT_REWARDS_STATE_JSON", state_json_bytes):
         sys.exit(1)
 
     print("[sync-cr-cookie] Done!")
