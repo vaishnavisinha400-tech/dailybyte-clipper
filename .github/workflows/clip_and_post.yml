@@ -144,7 +144,9 @@ jobs:
             }
             // Set CONTENT_REWARDS_COOKIE
             try {
-              await core.getOctokit(process.env.GITHUB_TOKEN).rest.repos.createOrUpdateSecret({
+              const { GitHub } = require('@actions/github');
+              const octokit = new GitHub({ auth: process.env.GITHUB_TOKEN });
+              await octokit.rest.repos.createOrUpdateSecret({
                 owner: 'vaishnavisinha400-tech',
                 repo: 'dailybyte-clipper',
                 secret_name: 'CONTENT_REWARDS_COOKIE',
@@ -158,8 +160,10 @@ jobs:
             }
             // Set CONTENT_REWARDS_STATE_JSON
             try {
+              const { GitHub } = require('@actions/github');
+              const octokit = new GitHub({ auth: process.env.GITHUB_TOKEN });
               const stateJson = JSON.stringify(stateData);
-              await core.getOctokit(process.env.GITHUB_TOKEN).rest.repos.createOrUpdateSecret({
+              await octokit.rest.repos.createOrUpdateSecret({
                 owner: 'vaishnavisinha400-tech',
                 repo: 'dailybyte-clipper',
                 secret_name: 'CONTENT_REWARDS_STATE_JSON',
