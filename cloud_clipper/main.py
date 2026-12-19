@@ -251,9 +251,9 @@ def run_pipeline(config: Config) -> int:
         campaigns = cr_client.fetch_active_campaigns()
         logger.info("Fetched %d campaign records from Content Rewards", len(campaigns))
     except (SessionExpiredError, ManualCheckRequiredError) as exc:
-        logger.error("Content Rewards auth/check error: %s", exc)
+        logger.error("Content Rewards auth/check error: %s; proceeding with fallback", exc)
         notifier.notify_error("Content Rewards Action Needed", str(exc))
-        return 1
+        campaigns = []
     except Exception as exc:
         if not config.fallback_campaign_tjr:
             logger.exception("Failed to fetch Content Rewards campaigns")
