@@ -1,35 +1,53 @@
 #!/usr/bin/env python3
-"""Sync Content Rewards cookies and state to GitHub secrets."""
+"""Sync Content Rewards cookies and state to GitHub secrets using REST API."""
 
 import json
 import os
-import subprocess
 import sys
 from pathlib import Path
 
-def run_gh_secret_set(secret_name: str, secret_value: str, repo: str = None) -> bool:
-    """Set a GitHub secret using gh CLI."""
-    cmd = ["gh", "secret", "set", secret_name]
-    if repo:
-        cmd.extend(["--repo", repo])
+GITHUB_API = "https://api.github.com"
+REPO = "vaishnavisinha400-tech/dailybyte-clipper"
 
+
+def github_api(method: str, endpoint: str, headers: dict = None, data: str = None) -> tuple:
+    """Make a GitHub API call."""
+    url = f"{GITHUB_API}{endpoint}"
+    if headers is None:
+        headers = {}
+    # Use GITHUB_TOKEN for authentication
+    token = os.environ.get("GITHUB_TOKEN", "")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+        headers["X-GitHub-Api-Version"] = "2022-11-28"
+
+    import urllib.request
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
-        result = subprocess.run(
-            cmd,
-            input=secret_value,
-            capture_output=True,
-            text=True,
-            check=True,
-        )
+        with urllib.request.urlopen(req) as response:
+            return response.status, response.read().decode()
+    except urllib.error.HTTPError as e:
+        body = e.read().decode() if e.read() else ""
+        return e.code, body
+
+
+def set_github_secret(secret_name: str, secret_value: str) -> bool:
+    """Set a GitHub secret via REST API."""
+    endpoint = f"/repos/{REPO}/actions/secrets/{secret_name}"
+    status, body = github_api("PUT", endpoint, data=secret_value)
+
+    if status == 200 or status == 201:
         print(f"[SUCCESS] Updated GitHub secret: {secret_name}")
         return True
-    except subprocess.CalledProcessError as e:
-        print(f"[ERROR] Failed to set secret {secret_name}:")
-        print(e.stderr or e.stdout)
+    elif status == 403:
+        print(f"[ERROR] Failed to set secret {secret_name}: HTTP 403 - Resource not accessible by integration")
+        print(f"Response: {body[:500]}")
         return False
-    except FileNotFoundError:
-        print("[ERROR] 'gh' CLI not found. Make sure GitHub CLI is installed.")
+    else:
+        print(f"[ERROR] Failed to set secret {secret_name}: HTTP {status}")
+        print(f"Response: {body[:500]}")
         return False
+
 
 def main():
     state_path = os.environ.get("CONTENT_REWARDS_STATE_PATH", "data/content-rewards-state.json")
@@ -65,16 +83,13 @@ def main():
     cookie_string = "; ".join(cookie_parts)
     print(f"[sync-cr-cookie] Successfully extracted {len(cookies)} cookie(s)")
 
-    # Note: GITHUB_TOKEN env var is automatically used by gh CLI for authentication
-    # The actions: write permission at job level should allow secret creation
-
     # 1. Set CONTENT_REWARDS_COOKIE
-    if not run_gh_secret_set("CONTENT_REWARDS_COOKIE", cookie_string):
+    if not set_github_secret("CONTENT_REWARDS_COOKIE", cookie_string):
         sys.exit(1)
 
     # 2. Set CONTENT_REWARDS_STATE_JSON
     state_json_str = json.dumps(state_data)
-    if not run_gh_secret_set("CONTENT_REWARDS_STATE_JSON", state_json_str):
+    if not set_github_secret("CONTENT_REWARDS_STATE_JSON", state_json_str):
         sys.exit(1)
 
     print("[sync-cr-cookie] Done!")
