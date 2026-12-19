@@ -214,8 +214,6 @@ def run_pipeline(config: Config) -> int:
 
     # Initialize Content Rewards auth manager
     auth_manager = ContentRewardsAuthManager(
-        email=config.content_rewards_email or None,
-        password=config.content_rewards_password or None,
         cookie_secret=config.content_rewards_cookie or None,
         state_path=config.content_rewards_state_path,
         base_url=config.content_rewards_base_url,
@@ -223,7 +221,7 @@ def run_pipeline(config: Config) -> int:
 
     # Get valid session if credentials are available; otherwise proceed without auto-submission
     session_data = None
-    if config.content_rewards_cookie or config.content_rewards_email or config.content_rewards_password:
+    if config.content_rewards_cookie:
         try:
             session_data = asyncio.run(auth_manager.get_valid_session())
             logger.info("Content Rewards session validated successfully")
