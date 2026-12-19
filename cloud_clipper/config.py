@@ -66,6 +66,9 @@ class Config:
     content_rewards_bearer: str = os.getenv("CONTENT_REWARDS_BEARER", "")
     content_rewards_campaigns_endpoint: str = os.getenv("CONTENT_REWARDS_CAMPAIGNS_ENDPOINT", "")
     content_rewards_submit_endpoint: str = os.getenv("CONTENT_REWARDS_SUBMIT_ENDPOINT", "")
+    content_rewards_email: str = os.getenv("CONTENT_REWARDS_EMAIL", "")
+    content_rewards_password: str = os.getenv("CONTENT_REWARDS_PASSWORD", "")
+    content_rewards_state_path: str = os.getenv("CONTENT_REWARDS_STATE_PATH", "data/content-rewards-state.json")
 
     # Pin processing to the joined TJR campaign; these non-secret values are
     # overridable in deployment environments without changing older settings.

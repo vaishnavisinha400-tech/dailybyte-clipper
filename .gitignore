@@ -10,3 +10,4 @@ tmp/
 *.mp4
 *.mp3
 *.ass
+data/content-rewards-state.json

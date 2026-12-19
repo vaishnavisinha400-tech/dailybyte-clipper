@@ -54,6 +54,11 @@ jobs:
           pip install --upgrade yt-dlp
           yt-dlp --version
 
+      - name: Install Playwright browsers
+        run: |
+          playwright install chromium
+          playwright install-deps chromium
+
       - name: Diagnose yt-dlp player clients (diagnose only)
         if: ${{ inputs.diagnose == 'true' }}
         run: |
@@ -68,6 +73,11 @@ jobs:
             fi
           done
 
+      - name: Restore Content Rewards state
+        if: ${{ inputs.diagnose != 'true' && secrets.CONTENT_REWARDS_STATE_JSON != '' }}
+        run: |
+          echo "${{ secrets.CONTENT_REWARDS_STATE_JSON }}" > data/content-rewards-state.json
+
       - name: Run Cloud Clipper Pipeline
         if: ${{ inputs.diagnose != 'true' }}
         env:
@@ -75,6 +85,9 @@ jobs:
           CONTENT_REWARDS_COOKIE: ${{ secrets.CONTENT_REWARDS_COOKIE }}
           CONTENT_REWARDS_BEARER: ${{ secrets.CONTENT_REWARDS_BEARER }}
           CONTENT_REWARDS_CAMPAIGNS_ENDPOINT: ${{ secrets.CONTENT_REWARDS_CAMPAIGNS_ENDPOINT }}
+          CONTENT_REWARDS_EMAIL: ${{ secrets.CONTENT_REWARDS_EMAIL }}
+          CONTENT_REWARDS_PASSWORD: ${{ secrets.CONTENT_REWARDS_PASSWORD }}
+          CONTENT_REWARDS_STATE_PATH: data/content-rewards-state.json
           TARGET_CAMPAIGN_NAME: ${{ vars.TARGET_CAMPAIGN_NAME || 'TJR $100,000 Clipping Campaign' }}
           TARGET_CAMPAIGN_ID: ${{ vars.TARGET_CAMPAIGN_ID || 'a2730f07-3202-4e24-8b92-9d7a34e29383' }}
           FALLBACK_CAMPAIGN_TJR: ${{ vars.FALLBACK_CAMPAIGN_TJR || 'true' }}
@@ -90,6 +103,15 @@ jobs:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           DRY_RUN: ${{ inputs.dry_run || 'false' }}
         run: python -m cloud_clipper.main
+
+      - name: Sync Content Rewards state to secrets
+        if: ${{ inputs.dry_run != 'true' && inputs.diagnose != 'true' && github.event_name != 'pull_request' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ -f data/content-rewards-state.json ]; then
+            node scripts/sync-cr-cookie.mjs
+          fi
 
       - name: Remove temporary YouTube cookie file
         if: ${{ always() }}

@@ -187,6 +187,15 @@ class ContentRewardsClient:
         if bearer:
             self.session.headers["Authorization"] = f"Bearer {bearer}"
 
+    def update_auth(self, *, cookie: str = "", bearer: str = "", headers: dict[str, str] | None = None) -> None:
+        """Update session authentication headers."""
+        if headers:
+            self.session.headers.update(headers)
+        if cookie:
+            self.session.headers["Cookie"] = cookie
+        if bearer:
+            self.session.headers["Authorization"] = f"Bearer {bearer}"
+
     def _check_response(self, resp: requests.Response) -> Any:
         if resp.status_code in (401, 403):
             raise SessionExpiredError(

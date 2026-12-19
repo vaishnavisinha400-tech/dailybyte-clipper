@@ -23,11 +23,18 @@ from cloud_clipper.ai_analyzer import (
     transcribe_with_groq,
 )
 from cloud_clipper.config import Config
+import asyncio
+
 from cloud_clipper.content_rewards import (
     ContentRewardsClient,
     ManualCheckRequiredError,
     select_target_campaign,
     SessionExpiredError,
+)
+from cloud_clipper.cr_auth import (
+    AuthenticationBlockedError,
+    ContentRewardsAuthManager,
+    SessionValidationError,
 )
 from cloud_clipper.downloader import (
     ResolvedSource,
@@ -52,6 +59,55 @@ logger = logging.getLogger("cloud_clipper")
 def _source_host_label(url: str) -> str:
     """Return a source host for logs without query strings or embedded credentials."""
     return urlsplit(url).hostname or "unknown host"
+
+
+def _verify_reel_live(reel_permalink: str, timeout: int = 15) -> bool:
+    """Verify the Reel URL is live and accessible."""
+    try:
+        import requests
+        resp = requests.head(reel_permalink, timeout=timeout, allow_redirects=True)
+        if resp.status_code == 200:
+            # Check if the response URL is not truncated (contains the full reel ID)
+            final_url = str(resp.url)
+            if "/reel/" in final_url and len(final_url) > len("https://www.instagram.com/reel/"):
+                return True
+        return False
+    except Exception as e:
+        logger.warning("Reel verification failed: %s", e)
+        return False
+
+
+def _submit_with_retry(cr_client: ContentRewardsClient, campaign_id: str, reel_url: str, max_retries: int = 3, backoff_seconds: int = 60) -> bool:
+    """Submit clip with retry logic for transient Instagram propagation errors."""
+    import time
+
+    for attempt in range(1, max_retries + 1):
+        try:
+            return cr_client.submit_clip(campaign_id, reel_url)
+        except Exception as exc:
+            error_text = str(exc).lower()
+            # Check for transient "couldn't read from platform" type errors
+            is_transient = any(
+                keyword in error_text
+                for keyword in [
+                    "couldn't read from platform",
+                    "could not read from platform",
+                    "unable to read",
+                    "platform error",
+                    "instagram propagation",
+                    "temporarily unavailable",
+                    "try again",
+                ]
+            )
+
+            if is_transient and attempt < max_retries:
+                logger.warning(
+                    "Transient submission error (attempt %d/%d): %s. Retrying in %ds...",
+                    attempt, max_retries, exc, backoff_seconds
+                )
+                time.sleep(backoff_seconds)
+                continue
+            raise
 
 
 def _source_resolution_error_label(exc: Exception) -> str:
@@ -156,12 +212,42 @@ def run_pipeline(config: Config) -> int:
         )
         return 0
 
+    # Initialize Content Rewards auth manager
+    auth_manager = ContentRewardsAuthManager(
+        email=config.content_rewards_email or None,
+        password=config.content_rewards_password or None,
+        cookie_secret=config.content_rewards_cookie or None,
+        state_path=config.content_rewards_state_path,
+        base_url=config.content_rewards_base_url,
+    )
+
+    # Get valid session if credentials are available; otherwise proceed without auto-submission
+    session_data = None
+    if config.content_rewards_cookie or config.content_rewards_email or config.content_rewards_password:
+        try:
+            session_data = asyncio.run(auth_manager.get_valid_session())
+            logger.info("Content Rewards session validated successfully")
+        except (SessionValidationError, AuthenticationBlockedError) as exc:
+            logger.error("Content Rewards auth error: %s", exc)
+            # If we can't get a valid session, proceed without auto-submission
+            # The user will need to manually submit within 30 minutes
+            notifier.notify_error(
+                "Content Rewards Action Needed",
+                str(exc),
+            )
+    else:
+        logger.info("No Content Rewards credentials configured; proceeding without auto-submission")
+
     cr_client = ContentRewardsClient(
         config.content_rewards_base_url,
-        cookie=config.content_rewards_cookie,
-        bearer=config.content_rewards_bearer,
+        cookie="",
+        bearer="",
         campaigns_endpoint=config.content_rewards_campaigns_endpoint,
+        submit_endpoint=config.content_rewards_submit_endpoint,
     )
+    # Update client with valid auth headers if we have a session
+    if session_data:
+        cr_client.update_auth(headers=session_data.headers)
 
     try:
         campaigns = cr_client.fetch_active_campaigns()
@@ -367,21 +453,39 @@ def run_pipeline(config: Config) -> int:
             logger.warning("Failed to delete temporary GitHub Release %s: %s", tag_name, cleanup_exc)
 
     submitted = False
+    # Verify Reel is live before submitting
+    logger.info("Verifying Reel is live at %s", reel_permalink)
+    if not _verify_reel_live(reel_permalink):
+        logger.warning("Reel verification failed - URL may not be accessible yet")
+        if config.discord_webhook_url:
+            notifier.notify_warning(
+                "Reel Verification Failed",
+                f"Reel published at {reel_permalink} for campaign '{selected_campaign.title}', but verification failed. "
+                f"Will attempt submission anyway.",
+            )
+
     try:
         logger.info("Submitting published Reel to campaign %s", selected_campaign.id)
-        submitted = cr_client.submit_clip(selected_campaign.id, reel_permalink)
+        submitted = _submit_with_retry(cr_client, selected_campaign.id, reel_permalink)
     except (SessionExpiredError, ManualCheckRequiredError) as exc:
-        notifier.notify_error(
-            "Manual Content Rewards Submission Needed",
-            f"Reel published at {reel_permalink}, but auto-submit failed: {exc}",
-        )
-        # Alert on Discord when submission fails
-        if config.discord_webhook_url:
+        logger.error("Content Rewards auth error during submission: %s", exc)
+        # Try to refresh auth and retry once
+        try:
+            logger.info("Attempting to refresh Content Rewards session and retry...")
+            session_data = asyncio.run(auth_manager.get_valid_session())
+            cr_client.update_auth(headers=session_data.headers)
+            submitted = _submit_with_retry(cr_client, selected_campaign.id, reel_permalink)
+        except (SessionValidationError, AuthenticationBlockedError, SessionExpiredError, ManualCheckRequiredError) as retry_exc:
             notifier.notify_error(
-                "Content Rewards Submission Failed",
-                f"Reel published at {reel_permalink} for campaign '{selected_campaign.title}'. Auto-submit failed: {exc}. "
-                f"Please manually submit within 30 minutes at the Content Rewards dashboard.",
+                "Manual Content Rewards Submission Needed",
+                f"Reel published at {reel_permalink}, but auto-submit failed: {retry_exc}",
             )
+            if config.discord_webhook_url:
+                notifier.notify_error(
+                    "Content Rewards Submission Failed",
+                    f"Reel published at {reel_permalink} for campaign '{selected_campaign.title}'. Auto-submit failed: {retry_exc}. "
+                    f"Please manually submit within 30 minutes at the Content Rewards dashboard.",
+                )
     except Exception as exc:
         logger.warning("Auto-submit failed: %s", exc)
         # Alert on Discord when submission fails unexpectedly
