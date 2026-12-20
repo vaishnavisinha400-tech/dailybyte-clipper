@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Root layout for the DailyByte Clipper Dashboard.
  * Flat minimalist styling with oklch color variables, no gradients.
  */
@@ -18,7 +18,7 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en">
-      <body className="min-h-screen bg-background font-sans antialiased dark:bg bg-background text-foreground">
+      <body className="min-h-screen bg-background text-foreground">
         {children}
       </body>
     </html>

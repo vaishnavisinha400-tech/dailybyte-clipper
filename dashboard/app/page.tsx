@@ -1,5 +1,5 @@
 /**
- * Main dashboard page with navigation between all 4 views.
+ * Main dashboard page with navigation between all 5 routes.
  * Flat minimalist design, oklch color variables, no gradients.
  */
 "use client";
@@ -275,63 +275,6 @@ export default function HomePage() {
                 No clips in queue
               </p>
             )}
-          </div>
-        </div>
-
-        {/* 15-Agent CrewAI Status Panel Card */}
-        <div className="rounded-xl border border-border bg-card p-6 transition-colors hover:border-primary/20">
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="text-xl font-semibold">15-Agent CrewAI Status Panel</h2>
-            <button
-              onClick={() => window.open("/agents", "_blank")}
-              className="text-sm text-primary hover:text-foreground transition-colors"
-            >
-              Open Full View
-            </button>
-          </div>
-          <p className="text-sm text-muted-foreground mb-4">
-            Active-Status Guard blocking TJR campaign + Crews A-D status
-          </p>
-          <div className="space-y-4">
-            <div className="flex items-center gap-2 mb-2">
-              <span
-                className="whitespace-nowrap text-xs font-medium rounded bg-primary/10 text-primary px-2 py-1"
-              >
-                Crew A
-              </span>
-              <span className="w-px h-4 bg-border"></span>
-              <span
-                className="whitespace-nowrap text-xs font-medium rounded bg-muted/30 text-muted-foreground px-2 py-1"
-              >
-                Crew B
-              </span>
-            </div>
-            <div className="flex items-center gap-2 mb-2">
-              <span
-                className="whitespace-nowrap text-xs font-medium rounded bg-primary/10 text-primary px-2 py-1"
-              >
-                Crew C
-              </span>
-              <span className="w-px h-4 bg-border"></span>
-              <span
-                className="whitespace-nowrap text-xs font-medium rounded bg-muted/30 text-muted-foreground px-2 py-1"
-              >
-                Crew D
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
-              <span
-                className="whitespace-nowrap text-xs font-medium rounded bg-destructive/10 text-destructive px-2 py-1"
-              >
-                TJR GUARDED
-              </span>
-              <span className="w-px h-4 bg-border"></span>
-              <span
-                className="whitespace-nowrap text-xs font-medium rounded bg-muted/30 text-muted-foreground px-2 py-1"
-              >
-                Active-Status Guard: TJR campaign closed — skipped
-              </span>
-            </div>
           </div>
         </div>
       </div>
