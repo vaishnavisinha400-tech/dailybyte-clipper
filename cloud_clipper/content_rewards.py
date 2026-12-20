@@ -28,6 +28,7 @@ class Campaign:
     niche_tags: list[str]
     rpm_usd: float
     remaining_budget_usd: float
+    status: str = "active"  # "active", "closed", "ended"
     source_urls: list[str] = field(default_factory=list)
     required_hashtags: list[str] = field(default_factory=list)
     watermark_url: str | None = None

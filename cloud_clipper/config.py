@@ -26,7 +26,7 @@ class Config:
             os.getenv("NICHE_KEYWORDS", ""),
             [
                 # 1. Creator, Streamer & Growing YouTuber Clipping
-                "ishowspeed", "tjr", "streamer", "streamers", "clipping", "clips",
+                "ishowspeed", "streamer", "streamers", "clipping", "clips",
                 "creator", "creators", "youtuber", "youtubers", "vlog", "irl",
                 "podcast", "highlight", "highlights",
                 # 2. Paid Movie Clip & Caption Campaigns

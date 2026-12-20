@@ -282,6 +282,16 @@ def run_pipeline(config: Config) -> int:
         notifier.notify_warning("Pinned Campaign Unavailable", msg)
         return 0
 
+    # Guard: skip closed/ended/inactive campaigns
+    if selected_campaign.status != "active":
+        msg = (
+            f"Campaign '{selected_campaign.title}' (id={selected_campaign.id}) is "
+            f"not active (status={selected_campaign.status}); skipping render/publish/submit."
+        )
+        logger.info(msg)
+        notifier.notify_warning("Campaign Inactive", msg)
+        return 0
+
     logger.info(
         "Evaluating pinned campaign %s via %s source (%d candidate source URLs)",
         selected_campaign.title,
