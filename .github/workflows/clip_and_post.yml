@@ -26,9 +26,9 @@ on:
 permissions:
   contents: write
   actions: write
-  concurrency:
-    group: clip-and-post
-    cancel-in-progress: false
+concurrency:
+  group: clip-and-post
+  cancel-in-progress: false
 
 jobs:
   clip-and-post:
