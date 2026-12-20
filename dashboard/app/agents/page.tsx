@@ -25,7 +25,7 @@ type AgentRole =
 
 interface Agent {
   id: string; // "001" to "120"
-  division: "1" | "2" | "3" | "4" | "5" | "6";
+  division: "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8";
   role: AgentRole;
   name: string;
   status: "ready" | "idle" | "blocked" | "completed";
@@ -55,7 +55,7 @@ const roleDisplay: ReadonlyArray<{ key: AgentRole; label: string }> = [
 ];
 
 /* ── Fixed division labels ────────────────────────────────────────── */
-const divisionLabels: ReadonlyArray<string> = ["1", "2", "3", "4", "5", "6"];
+const divisionLabels: ReadonlyArray<string> = ["1", "2", "3", "4", "5", "6", "7", "8"];
 
 /* ── Division descriptions ────────────────────────────────────────── */
 const divisionDescriptions: ReadonlyArray<{ division: string; label: string }> = [
@@ -65,6 +65,8 @@ const divisionDescriptions: ReadonlyArray<{ division: string; label: string }> =
   { division: "4", label: "Instagram Publishing / Metadata & Manual Bridge Ledger" },
   { division: "5", label: "Unslop UI / Design System, Accessibility & SVG Telemetry" },
   { division: "6", label: "Typecheck / CSS Audit, Git Hygiene & Vercel Deploy Ops" },
+  { division: "7", label: "CrewAI Autonomous Swarm Coordination & Task Orchestration" },
+  { division: "8", label: "Real-time Verification, Telemetry & Visual Regression Testing" },
 ];
 
 /* ── Make one agent ──────────────────────────────────────────────── */
@@ -112,7 +114,7 @@ function makeAgent(
 
   return {
     id: String(id).padStart(3, "0"),
-    division: divisionLabels[division - 1] as "1" | "2" | "3" | "4" | "5" | "6",
+    division: divisionLabels[division - 1] as "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8",
     role,
     name: `${roleDisplay.find((r) => r.key === role)?.label} Agent ${String(
       id,
@@ -123,9 +125,9 @@ function makeAgent(
   };
 }
 
-/* ── Generate all 120 agents: 6 divisions × 20 agents ────────────── */
+/*/* ── Generate all 160 agents: 8 divisions × 20 agents ────────────── */
 const allAgents: Agent[] = [];
-for (let div = 1; div <= 6; div++) {
+for (let div = 1; div <= 8; div++) {
   for (let i = 1; i <= 20; i++) {
     allAgents.push(makeAgent((div - 1) * 20 + i, div, i));
   }
@@ -257,7 +259,7 @@ export default function AgentsPage() {
   return (
     <div className="max-w-7xl mx-auto p-4">
       <h1 className="text-xl font-semibold mb-4">
-        120-Agent CrewAI Matrix
+        160-Agent CrewAI Matrix
       </h1>
 
       <div className="flex flex-col sm:flex-row gap-2 mb-3">
