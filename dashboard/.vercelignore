@@ -1,0 +1,15 @@
+# Ignore Anthropic CLI cachedesign-refs
+clipdashboard.cachedesign-refs
+
+# Ignore unrelated sibling directories (at parent level)
+clipcampaign_dashboard
+clipcrew
+clipdocs
+design-refs
+
+# Standard ignores
+.next
+node_modules
+*.tsbuildinfo
+next-env.d.ts
+out
