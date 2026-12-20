@@ -1,33 +1,122 @@
 /**
- * 15-Agent CrewAI Status Panel view.
- * Flat minimalist styling with oklch color variables, grouped into Crews A-D.
- * Active-Status Guard: TJR campaign closed — blocked from rendering/posting.
+ * 8-Agent CrewAI Status Panel - flat minimalist styling.
+ * Each agent has a specific role in the DailyByte Clipper workflow.
+ * Flat editorial dark/light with oklch color variables, no gradients.
  */
 "use client";
 
 import { useEffect } from "react";
 import { fetchCampaigns } from "@/lib/data-service";
 
-function AgentBadge({ name, status }: { name: string; status: string }) {
-  const statusClass = status === "active"
-    ? "bg-primary/10 text-primary"
-    : status === "paused"
-      ? "bg-warning/10 text-warning"
-      : "bg-destructive/10 text-destructive";
-  const statusBg = status === "active"
-    ? "bg-primary"
-    : status === "paused"
-      ? "bg-warning"
-      : "bg-destructive";
+/* ── Agent types ────────────────────────────────────────────── */
+type AgentRole =
+  | "campaign-guard"
+  | "schedule-cron"
+  | "clip-publish"
+  | "manual-bridge"
+  | "css-build"
+  | "ui-nav"
+  | "git-hygiene"
+  | "vercel-deploy";
+
+interface Agent {
+  id: string;
+  role: AgentRole;
+  name: string;
+  status: "active" | "idle" | "offline";
+  description: string;
+}
+
+/* ── The 8 CrewAI agents ───────────────────────────────────── */
+const agents: Agent[] = [
+  {
+    id: "a1",
+    role: "campaign-guard",
+    name: "Campaign Guard Agent",
+    status: "active",
+    description: "Enforces active vs. closed/dropped campaigns (e.g., TJR blocked)",
+  },
+  {
+    id: "a2",
+    role: "schedule-cron",
+    name: "Schedule & Cron Agent",
+    status: "active",
+    description: "Manages IST schedules and enable/disable toggles",
+  },
+  {
+    id: "a3",
+    role: "clip-publish",
+    name: "Clip & Publish Agent",
+    status: "active",
+    description: "Tracks cloud_clipper render/publish handoffs",
+  },
+  {
+    id: "a4",
+    role: "manual-bridge",
+    name: "Manual Bridge Ledger Agent",
+    status: "active",
+    description: "Tracks data/published_queue.json and submitted toggles",
+  },
+  {
+    id: "a5",
+    role: "css-build",
+    name: "CSS & Build Fix Agent",
+    status: "active",
+    description: "Audits app/layout.tsx, globals.css, postcss.config*, next.config*",
+  },
+  {
+    id: "a6",
+    role: "ui-nav",
+    name: "UI & Navigation Agent",
+    status: "active",
+    description: "Fixes top-bar spacing, card borders, badges, and <Link> routing",
+  },
+  {
+    id: "a7",
+    role: "git-hygiene",
+    name: "Git & Hygiene Agent",
+    status: "active",
+    description: "Verifies .gitignore, stages intended files, commits to main, pushes",
+  },
+  {
+    id: "a8",
+    role: "vercel-deploy",
+    name: "Vercel Deploy & Visual Check Agent",
+    status: "active",
+    description: "Runs npx vercel --prod --yes --scope v-d6e3, checks HTTP 200, verifies /_next/static/css/*.css",
+  },
+];
+
+/* ── Render: each agent as a card ──────────────────────────── */
+function AgentCard({ agent }: { agent: Agent }) {
+  const statusBg =
+    agent.status === "active"
+      ? "bg-primary/10"
+      : agent.status === "idle"
+        ? "bg-warning/10"
+        : "bg-destructive/10";
 
   return (
-    <div className={`flex items-center gap-2 px-2 py-1 rounded ${statusClass}`}>
-      <span className={`w-1 h-1/2 rounded ${statusBg}`}></span>
-      <span>{name}</span>
+    <div
+      className={`rounded-xl border border-border bg-card/50 p-4 border border-border/20`}
+    >
+      <div className="flex items-center justify-between mb-3">
+        <div className="flex items-center gap-2">
+          <span
+            className={`w-2 h-2 rounded-full ${statusBg}`}
+          ></span>
+          <span className="text-sm font-medium text-foreground">{agent.name}</span>
+        </div>
+        <span className="text-xs rounded bg-primary/10 text-primary px-1.5 py-0.5">
+          {agent.role}
+        </span>
+      </div>
+      <p className="text-xs text-muted-foreground line-clamp-2">{agent.description}</p>
     </div>
   );
 }
 
+/* ── Layout ────────────────────────────────────────────────── */
 export default function AgentsPage() {
   useEffect(() => {
     async function loadCampaigns() {
@@ -36,135 +125,16 @@ export default function AgentsPage() {
     loadCampaigns();
   }, []);
 
-  // Crew assignments for the 15 agents (total, not 20)
-  // Crew A: 3 agents, Crew B: 4 agents, Crew C: 5 agents, Crew D: 3 agents
-  const crewAGents = [
-    { id: "agent-1", name: "Creative Director", status: "active" },
-    { id: "agent-2", name: "Clip Editor", status: "active" },
-    { id: "agent-3", name: "Quality Check", status: "paused" },
-  ];
-
-  const crewBGents = [
-    { id: "agent-4", name: "Caption Bot", status: "active" },
-    { id: "agent-5", name: "Hashtag Gen", status: "active" },
-    { id: "agent-6", name: "Tag Optimizer", status: "active" },
-    { id: "agent-7", name: "Format Bot", status: "active" },
-  ];
-
-  const crewCGents = [
-    { id: "agent-8", name: "CR Client", status: "active" },
-    { id: "agent-9", name: "Poster", status: "active" },
-    { id: "agent-10", name: "Scheduler", status: "active" },
-    { id: "agent-11", name: "Notifier", status: "active" },
-    { id: "agent-12", name: "Fallback", status: "active" },
-  ];
-
-  const crewDGents = [
-    { id: "agent-13", name: "Monitor", status: "active" },
-    { id: "agent-14", name: "Recovery", status: "active" },
-    { id: "agent-15", name: "Logger", status: "active" },
-  ];
-
   return (
     <div className="max-w-7xl mx-auto p-4">
       <h1 className="text-2xl font-semibold mb-6">
-        15-Agent CrewAI Status Panel
+        8-Agent CrewAI Status Panel
       </h1>
 
-      <p className="text-muted-foreground mb-6">
-        Active-Status Guard: TJR campaign closed — blocked from rendering and posting.
-        Campaign status guard actively skips TJR campaign.
-      </p>
-
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {/* Crew A - 3 agents */}
-        <div className="rounded-xl border border-primary/20 bg-primary/5 p-4">
-          <div className="flex items-center justify-between mb-3">
-            <h2 className="text-sm font-medium text-primary">
-              Crew A — {crewAGents.length} agents
-            </h2>
-            <span className="text-xs rounded bg-primary/10 text-primary px-2 py-1">
-              Active
-            </span>
-          </div>
-          <div className="space-y-2 text-xs">
-            {crewAGents.map((agent) => (
-              <AgentBadge key={agent.name} name={agent.name} status={agent.status} />
-            ))}
-          </div>
-        </div>
-
-        {/* Crew B - 4 agents */}
-        <div className="rounded-xl border border-primary/20 bg-primary/5 p-4">
-          <div className="flex items-center justify-between mb-3">
-            <h2 className="text-sm font-medium text-primary">
-              Crew B — {crewBGents.length} agents
-            </h2>
-            <span className="text-xs rounded bg-primary/10 text-primary px-2 py-1">
-              Active
-            </span>
-          </div>
-          <div className="space-y-2 text-xs">
-            {crewBGents.map((agent) => (
-              <AgentBadge key={agent.name} name={agent.name} status={agent.status} />
-            ))}
-          </div>
-        </div>
-
-        {/* Crew C - 5 agents */}
-        <div className="rounded-xl border border-primary/20 bg-primary/5 p-4">
-          <div className="flex items-center justify-between mb-3">
-            <h2 className="text-sm font-medium text-primary">
-              Crew C — {crewCGents.length} agents
-            </h2>
-            <span className="text-xs rounded bg-primary/10 text-primary px-2 py-1">
-              Active
-            </span>
-          </div>
-          <div className="space-y-2 text-xs">
-            {crewCGents.map((agent) => (
-              <AgentBadge key={agent.name} name={agent.name} status={agent.status} />
-            ))}
-          </div>
-        </div>
-
-        {/* Crew D - 3 agents */}
-        <div className="rounded-xl border border-primary/20 bg-primary/5 p-4">
-          <div className="flex items-center justify-between mb-3">
-            <h2 className="text-sm font-medium text-primary">
-              Crew D — {crewDGents.length} agents
-            </h2>
-            <span className="text-xs rounded bg-primary/10 text-primary px-2 py-1">
-              Active
-            </span>
-          </div>
-          <div className="space-y-2 text-xs">
-            {crewDGents.map((agent) => (
-              <AgentBadge key={agent.name} name={agent.name} status={agent.status} />
-            ))}
-          </div>
-        </div>
-      </div>
-
-      {/* Active-Status Guard info */}
-      <div className="mt-8 pt-8 border-t border-border">
-        <h2 className="text-base font-medium mb-3">Active-Status Guard</h2>
-        <div className="flex items-start gap-3">
-          <div className="w-8 h-8 rounded-full bg-destructive/10 flex items-center justify-center shrink-0">
-            <span className="text-destructive text-xs font-bold">⨀</span>
-          </div>
-          <div>
-            <p className="font-medium text-foreground">
-              TJR campaign status: <span className="text-destructive">closed</span>
-            </p>
-            <p className="text-sm text-muted-foreground">
-              The Active-Status Guard Agent blocks rendering and posting for any
-              campaign with status &quot;closed&quot;. TJR $100,000 Clipping Campaign
-              is marked closed, so it is automatically skipped by the guard. No
-              Content Rewards API calls are made for closed campaigns.
-            </p>
-          </div>
-        </div>
+        {agents.map((agent) => (
+          <AgentCard key={agent.id} agent={agent} />
+        ))}
       </div>
     </div>
   );

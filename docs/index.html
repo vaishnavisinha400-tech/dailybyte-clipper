@@ -1,0 +1,571 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Clip Command Center — @thedailybyte__</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #0a0a0f;
+      --bg-subtle: #12121a;
+      --card: #1a1a24;
+      --border: #2a2a3a;
+      --fg: #e8e8f0;
+      --muted: #7a7a8a;
+      --accent: #00d4aa;
+      --accent-dim: rgba(0, 212, 170, 0.15);
+      --warn: #f5a623;
+      --error: #ff5f57;
+      --success: #00d4aa;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: 'Inter', sans-serif;
+      background: var(--bg);
+      color: var(--fg);
+      margin: 0;
+      padding: 0;
+      min-height: 100vh;
+      line-height: 1.5;
+    }
+
+    a {
+      color: var(--accent);
+      text-decoration: none;
+    }
+
+    a:hover {
+      text-decoration: underline;
+    }
+
+    /* Page container — max width, center, safe spacing */
+    .page {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 2rem 1.5rem;
+    }
+
+    /* ===== HEADER ===== */
+    .header {
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 1.5rem;
+      margin-bottom: 1.5rem;
+    }
+
+    .header h1 {
+      font-size: 1.75rem;
+      font-weight: 500;
+      margin: 0 0 0.5rem 0;
+      letter-spacing: -0.02em;
+    }
+
+    .header .subtitle {
+      color: var(--muted);
+      font-size: 0.875rem;
+      margin: 0;
+    }
+
+    /* ===== NAV / STATUS ===== */
+    .nav {
+      display: flex;
+      gap: 1rem;
+      margin-top: 1rem;
+      flex-wrap: wrap;
+    }
+
+    .nav-btn {
+      padding: 0.5rem 1rem;
+      background: var(--card);
+      border: 1px solid var(--border);
+      color: var(--fg);
+      font-size: 0.875rem;
+      font-weight: 500;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: background 0.2s, border-color 0.2s;
+    }
+
+    .nav-btn:hover {
+      border-color: var(--accent);
+      background: var(--accent-dim);
+    }
+
+    .nav-btn.active {
+      background: var(--accent-dim);
+      border-color: var(--accent);
+    }
+
+    /* ===== DROPZONE ===== */
+    .dropzone {
+      border: 2px dashed var(--border);
+      border-radius: 12px;
+      min-height: 140px;
+      background: var(--bg-subtle);
+      backdrop-filter: blur(8px);
+      transition: all 0.2s;
+      position: relative;
+    }
+
+    .dropzone:hover {
+      border-color: var(--accent);
+      background: var(--accent-dim);
+    }
+
+    .dropzone.drag-over {
+      border-color: var(--accent);
+      background: var(--accent-dim);
+    }
+
+    .dropzone.empty .dropzone-label {
+      opacity: 1;
+    }
+
+    .dropzone.empty .dropzone-hint {
+      opacity: 0;
+    }
+
+    .dropzone .dropzone-label {
+      position: absolute;
+      top: 50%; left: 50%;
+      transform: translate(-50%, -50%);
+      text-align: center;
+      opacity: 0;
+      transition: opacity 0.2s;
+      pointer-events: none;
+    }
+
+    .dropzone .dropzone-hint {
+      position: absolute;
+      top: 50%; left: 50%;
+      transform: translate(-50%, -50%);
+      color: var(--muted);
+      font-size: 0.875rem;
+      text-align: center;
+      width: 100%;
+      pointer-events: none;
+    }
+
+    .dropzone .dropzone-filename {
+      display: block;
+      margin: 0.5rem 0;
+      font-size: 0.8rem;
+      color: var(--accent);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 200px;
+    }
+
+    .dropzone .dropzone-remove {
+      position: absolute;
+      top: 0.5rem; right: 0.5rem;
+      background: none;
+      border: none;
+      color: var(--muted);
+      font-size: 0.7rem;
+      cursor: pointer;
+      padding: 0;
+    }
+
+    .dropzone .dropzone-remove:hover {
+      color: var(--error);
+    }
+
+    /* File chip */
+    .file-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      background: var(--card);
+      border: 1px solid var(--border);
+      padding: 0.25rem 0.5rem;
+      border-radius: 6px;
+      font-size: 0.75rem;
+      margin: 0.1rem 0.1rem 0.1rem 0;
+    }
+
+    .file-chip .remove-chip {
+      cursor: pointer;
+      color: var(--muted);
+      font-size: 0.65rem;
+    }
+
+    .file-chip .remove-chip:hover {
+      color: var(--error);
+    }
+
+    /* ===== ACTIONS ===== */
+    .actions {
+      display: flex;
+      gap: 1rem;
+      margin-top: 1.5rem;
+      flex-wrap: wrap;
+    }
+
+    .btn {
+      padding: 0.75rem 1.5rem;
+      border-radius: 6px;
+      font-size: 0.875rem;
+      font-weight: 500;
+      border: none;
+      cursor: pointer;
+      transition: background 0.2s, transform 0.1s;
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      color: var(--bg);
+    }
+
+    .btn-primary:hover {
+      background: #00f0bb;
+    }
+
+    .btn-secondary {
+      background: var(--card);
+      color: var(--fg);
+      border: 1px solid var(--border);
+    }
+
+    .btn-secondary:hover {
+      border-color: var(--muted);
+    }
+
+    .btn-danger {
+      background: rgba(255, 95, 87, 0.1);
+      color: var(--error);
+      border: 1px solid var(--error);
+    }
+
+    .btn-danger:hover {
+      background: var(--error);
+      color: var(--bg);
+    }
+
+    /* ===== CAMPAIGN CARD ===== */
+    .campaign-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 1.5rem;
+      margin-top: 1rem;
+      transition: border-color 0.2s;
+    }
+
+    .campaign-card:hover {
+      border-color: var(--accent);
+    }
+
+    .campaign-card .status-active {
+      color: var(--success);
+      font-weight: 500;
+      font-size: 0.75rem;
+    }
+
+    .campaign-card .status-paused {
+      color: var(--warn);
+      font-weight: 500;
+      font-size: 0.75rem;
+    }
+
+    .campaign-card .status-removed {
+      color: var(--muted);
+      text-decoration: line-through;
+      font-weight: 500;
+      font-size: 0.75rem;
+    }
+
+    .campaign-card .campaign-name {
+      font-weight: 600;
+      font-size: 1rem;
+      margin-bottom: 0.5rem;
+    }
+
+    .campaign-card .campaign-meta {
+      color: var(--muted);
+      font-size: 0.8rem;
+      margin-bottom: 1rem;
+    }
+
+    /* ===== SCHEDULE MODAL ===== */
+    .modal-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.7);
+      backdrop-filter: blur(4px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 100;
+      opacity: 0;
+      visibility: hidden;
+      transition: opacity 0.2s, visibility 0.2s;
+    }
+
+    .modal-overlay.active {
+      opacity: 1;
+      visibility: visible;
+    }
+
+    .modal {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 1.5rem;
+      width: 90%;
+      max-width: 420px;
+      transform: scale(0.9) translateY(20px);
+      transition: transform 0.2s;
+    }
+
+    .modal-overlay.active .modal {
+      transform: scale(1) translateY(0);
+    }
+
+    .modal h2 {
+      margin: 0 0 1rem 0;
+      font-size: 1.25rem;
+    }
+
+    .modal input, .modal select {
+      width: 100%;
+      padding: 0.5rem;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      color: var(--fg);
+      font-size: 0.875rem;
+      margin-bottom: 0.75rem;
+    }
+
+    .modal input:focus, .modal select:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+
+    .modal .btn {
+      width: 100%;
+      margin-top: 0.5rem;
+    }
+
+    /* ===== RESPONSIVE ===== */
+    @media (max-width: 640px) {
+      .page {
+        padding: 1rem;
+      }
+
+      .header h1 {
+        font-size: 1.5rem;
+      }
+
+      .actions {
+        flex-direction: column;
+      }
+
+      .actions .btn {
+        width: 100%;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <!-- Header -->
+    <header class="header">
+      <h1>Clip Command Center</h1>
+      <p class="subtitle">@thedailybyte__ • Campaign Dashboard</p>
+      <div class="nav">
+        <button class="nav-btn active" id="dashboard-nav">Dashboard</button>
+        <button class="nav-btn" id=" campaigns-nav">Campaigns</button>
+      </div>
+    </header>
+
+    <!-- Dashboard -->
+    <main id="dashboard" class="layout-section active">
+      <!-- Dropzone Area -->
+      <section class="section" id="dropzone-section">
+        <h2 style="margin-top:0; margin-bottom:1rem;">Add New Campaign Brief</h2>
+
+        <p style="color:var(--muted); font-size:0.875rem; margin-bottom:1rem;">
+          Drag and drop 3–4+ files (.pdf, .docx, .md, .txt) here to extract campaign metadata.
+        </p>
+
+        <div id="dropzone" class="dropzone" tabindex="0">
+          <div class="dropzone-hint">Drag & drop files here, or browse</div>
+          <div class="dropzone-label">+</div>
+          <input type="file" id="file-input" multiple accept=".pdf,.docx,.md,.txt" style="position:absolute;width:1px;height:1px;padding:0;border:0;">
+          <button type="button" class="dropzone-remove" onclick="document.getElementById('file-input').click()">Browse</button>
+        </div>
+
+        <div id="file-list" style="margin-top:1rem; display:none;"></div>
+      </section>
+
+      <!-- Campaigns Summary -->
+      <section class="section" id="campaigns-section" style="display:none;">
+        <h2 style="margin-top:0; margin-bottom:1rem;">Current Campaigns</h2>
+        <p style="color:var(--muted); font-size:0.875rem;">No campaigns loaded yet.</p>
+        <div id="campaigns-list"></div>
+      </section>
+    </main>
+
+    <!-- Campaign Modal (Submit/Schedule/Remove) -->
+    <div id="campaign-modal" class="modal-overlay" role="dialog" aria-modal="true">
+      <div class="modal">
+        <h2 id="modal-title">Add Campaign</h2>
+        <form id="campaign-form">
+          <input type="hidden" id="campaign-action" value="add">
+          <input type="text" id="campaign-name" placeholder="Campaign name" required>
+          <input type="text" id="campaign-id" placeholder="Campaign ID (UUID)">
+          <input type="text" id="campaign-rpm" placeholder="RPM (USD)">
+          <select id="campaign-status">
+            <option value="active">Active</option>
+            <option value="paused" selected>Paused</option>
+            <option value="removed">Removed</option>
+          </select>
+          <input type="text" id="campaign-source" placeholder="Source URLs (comma-separated)">
+          <button type="submit" class="btn btn-primary" style="margin-top:1rem;">Submit</button>
+          <button type="button" class="btn btn-secondary" onclick="closeModal()">Cancel</button>
+        </form>
+      </div>
+    </div>
+
+    <script>
+      // State
+      let allFiles = [];
+      let campaignIdCounter = 0;
+
+      // DOM elements
+      const dz = document.getElementById('dropzone');
+      const fl = document.getElementById('file-list');
+      const cz = document.getElementById('campaigns-list');
+      const modal = document.getElementById('campaign-modal');
+      const campaignForm = document.getElementById('campaign-form');
+      const fileInput = document.getElementById('file-input');
+
+      // Dropzone handlers
+      dz.addEventListener('click', (e) => {
+        if (e.target === dz || e.target.className.includes('dropzone-hint')) {
+          fileInput.click();
+        }
+      });
+
+      dz.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        dz.classList.add('drag-over');
+      });
+
+      dz.addEventListener('dragleave', () => {
+        dz.classList.remove('drag-over');
+      });
+
+      dz.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dz.classList.remove('drag-over');
+        const files = Array.from(e.dataTransfer.files).filter(f =>
+          ['.pdf','.docx','.md','.txt'].includes(f.name.toLowerCase().slice(-4))
+        );
+        handleFiles(files);
+      });
+
+      fileInput.addEventListener('change', (e) => {
+        const files = Array.from(e.target.files).filter(f =>
+          ['.pdf','.docx','.md','.txt'].includes(f.name.toLowerCase().slice(-4))
+        );
+        handleFiles(files);
+        // Reset so same file can be re-selected
+        e.target.value = '';
+      });
+
+      function handleFiles(files) {
+        allFiles = files;
+        renderFileList();
+      }
+
+      function renderFileList() {
+        fl.style.display = allFiles.length > 0 ? 'block' : 'none';
+        fl.innerHTML = allFiles.map((f, i) => `
+          <div class="file-chip">
+            <span>${f.name}</span>
+            <button class="remove-chip" onclick="removeFile(${i})">×</button>
+          </div>
+        `).join('');
+      }
+
+      function removeFile(i) {
+        allFiles.splice(i, 1);
+        renderFileList();
+      }
+
+      // Modal
+      function openModal(action='add', campaign=null) {
+        document.getElementById('campaign-action').value = action;
+        if (campaign) {
+          document.getElementById('campaign-name').value = campaign.name || '';
+          document.getElementById('campaign-id').value = campaign.id || '';
+          document.getElementById('campaign-rpm').value = campaign.rpm || '0.50';
+          document.getElementById('campaign-status').value = campaign.status || 'active';
+          document.getElementById('campaign-source').value = campaign.sourceUrls || '';
+          document.getElementById('modal-title').textContent = 'Update Campaign';
+        } else {
+          document.getElementById('modal-title').textContent = 'Add Campaign';
+        }
+        modal.classList.add('active');
+      }
+
+      function closeModal() {
+        modal.classList.remove('active');
+      }
+
+      campaignForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const action = document.getElementById('campaign-action').value;
+        const name = document.getElementById('campaign-name').value.trim();
+        const id = document.getElementById('campaign-id').value.trim() || `tjar-${campaignIdCounter++}`;
+        const rpm = document.getElementById('campaign-rpm').value || '0.50';
+        const status = document.getElementById('campaign-status').value;
+        const source = document.getElementById('campaign-source').value.trim();
+
+        if (!name) return alert('Campaign name is required');
+
+        const campaign = { id, name, rpm, status, source, files: allFiles.map(f => ({name: f.name, type: f.type})) };
+        allFiles = [];
+
+        // Send to parent/clipboard API for now
+        const evt = new CustomEvent('campaign-submitted', { detail: campaign });
+        document.dispatchEvent(evt);
+        closeModal();
+      });
+
+      // Close modal on overlay click
+      modal.addEventListener('click', (e) => {
+        if (e.target === modal) closeModal();
+      });
+
+      // Nav switch
+      const dashNav = document.getElementById('dashboard-nav');
+      const campNav = document.getElementById(' campaigns-nav');
+      const dashSection = document.getElementById('dashboard');
+      const campSection = document.getElementById('campaigns-section');
+
+      dashNav.addEventListener('click', () => {
+        dashNav.classList.add('active'); campNav.classList.remove('active');
+        dashSection.style.display = 'block'; campSection.style.display = 'none';
+      });
+
+      campNav.addEventListener('click', () => {
+        campNav.classList.add('active'); dashNav.classList.remove('active');
+        dashSection.style.display = 'none'; campSection.style.display = 'block';
+      });
+
+      // Initial render
+      dashNav.dispatchEvent(new Event('click'));
+    </script>
+</body>
+</html>

@@ -1,0 +1,21 @@
+[
+  {
+    "id": "a2730f07-3202-4e24-8b92-9d7a34e29383",
+    "name": "TJR $100,000 Clipping Campaign",
+    "status": "closed",
+    "pinned": false,
+    "rules": {
+      "max_duration_sec": 60,
+      "aspect_ratio": "9:16",
+      "banned_words": [],
+      "notes": "Campaign closed — blocked from rendering and posting."
+    },
+    "schedule": {
+      "enabled": false,
+      "cron": "0 10 * * *",
+      "timezone": "Asia/Kolkata",
+      "max_clips_per_run": 1
+    },
+    "sources": []
+  }
+]

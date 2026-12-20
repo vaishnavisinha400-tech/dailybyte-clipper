@@ -1,4 +1,7 @@
-/* Base styles with flat, minimalist design - editorial dark/light */
+/* Tailwind v4 + flat, minimalist design - editorial dark/light */
+@import "tailwindcss";
+
+/* Root design tokens - flat editorial, no gradients */
 :root {
   --background: oklch(1 0 0);
   --foreground: oklch(0.145 0 0);
@@ -19,7 +22,7 @@
 .dark {
   --background: oklch(0.145 0 0);
   --foreground: oklch(1 0 0);
-  --muted: oklch(0.588 0.027 264.441);
+  --muted: oklh(0.588 0.027 264.441);
   --card: oklch(0.2 0 0);
   --card-foreground: oklch(0.918 0 0);
   --border: oklch(0.3 0 0);
