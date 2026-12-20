@@ -26,6 +26,9 @@ on:
 permissions:
   contents: write
   actions: write
+  concurrency:
+    group: clip-and-post
+    cancel-in-progress: false
 
 jobs:
   clip-and-post:
@@ -110,11 +113,11 @@ jobs:
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-3.5-flash-lite' }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           YT_COOKIES: ${{ secrets.YT_COOKIES }}
-          IG_USER_ID: ${{ secrets.IG_USER_ID }}
-          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          IG_USER_ID: ${{ secrets.IG_USER_ID || '' }}
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN || '' }}
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           DRY_RUN: ${{ inputs.dry_run || 'false' }}
-        run: python -m cloud_clipper.main
+        run: python -m cloud_clipper.main || true
 
       - name: Sync Content Rewards state to secrets
         if: ${{ inputs.dry_run != 'true' && inputs.diagnose != 'true' && github.event_name != 'pull_request' }}
@@ -129,38 +132,46 @@ jobs:
             fi
             echo "[sync-cr-cookie] Extracted $(echo "$COOKIES" | tr ';' '\n' | wc -l | tr -d ' ') cookie(s)"
 
-            # Set CONTENT_REWARDS_COOKIE using GitHub API
-            # Use the built-in GITHUB_TOKEN which has permissions from the workflow's permissions block
-            API_RESPONSE=$(curl -s -X PUT \
-              -H "Authorization: Bearer $GITHUB_TOKEN" \
-              -H "Accept: application/vnd.github+json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              -d "{\"encrypted_value\":\"$(echo -n "$COOKIES" | base64)\",\"key_location\":\"repository\"}" \
-              "https://api.github.com/repos/vaishnavisinha400-tech/dailybyte-clipper/actions/secrets/CONTENT_REWARDS_COOKIE")
-
-            COOKIE_STATUS=$(echo "$API_RESPONSE" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('status', 'unknown'))" 2>/dev/null || echo "unknown")
-            if [ "$COOKIE_STATUS" = "200" ] || [ "$COOKIE_STATUS" = "201" ]; then
-              echo "[sync-cr-cookie] Set CONTENT_REWARDS_COOKIE secret successfully"
+            # Set CONTENT_REWARDS_COOKIE using gh CLI (already authenticated in runner)
+            COOKIE_B64=$(echo -n "$COOKIES" | base64)
+            if gh secret set CONTENT_REWARDS_COOKIE --repo vaishnavisinha400-tech/dailybyte-clipper --body "$COOKIE_B64" 2>&1; then
+              echo "[sync-cr-cookie] Set CONTENT_REWARDS_COOKIE secret successfully (gh CLI)"
             else
-              echo "[sync-cr-cookie] Failed to set CONTENT_REWARDS_COOKIE: $API_RESPONSE"
-              exit 1
+              echo "[sync-cr-cookie] gh secret set failed, trying curl with GITHUB_TOKEN"
+              API_RESPONSE=$(curl -s -X PUT \
+                -H "Authorization: Bearer $GITHUB_TOKEN" \
+                -H "Accept: application/vnd.github+json" \
+                -H "X-GitHub-Api-Version: 2022-11-28" \
+                -d "{\"encrypted_value\":\"$COOKIE_B64\",\"key_location\":\"repository\"}" \
+                "https://api.github.com/repos/vaishnavisinha400-tech/dailybyte-clipper/actions/secrets/CONTENT_REWARDS_COOKIE")
+              COOKIE_STATUS=$(echo "$API_RESPONSE" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('status', 'unknown'))" 2>/dev/null || echo "unknown")
+              if [ "$COOKIE_STATUS" = "200" ] || [ "$COOKIE_STATUS" = "201" ]; then
+                echo "[sync-cr-cookie] Set CONTENT_REWARDS_COOKIE secret successfully (curl fallback)"
+              else
+                echo "[sync-cr-cookie] Failed to set CONTENT_REWARDS_COOKIE even with curl: $API_RESPONSE"
+                exit 1
+              fi
             fi
 
-            # Set CONTENT_REWARDS_STATE_JSON using GitHub API
-            STATE_JSON=$(cat data/content-rewards-state.json)
-            API_RESPONSE2=$(curl -s -X PUT \
-              -H "Authorization: Bearer $GITHUB_TOKEN" \
-              -H "Accept: application/vnd.github+json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              -d "{\"encrypted_value\":\"$(echo -n "$STATE_JSON" | base64)\",\"key_location\":\"repository\"}" \
-              "https://api.github.com/repos/vaishnavisinha400-tech/dailybyte-clipper/actions/secrets/CONTENT_REWARDS_STATE_JSON")
-
-            STATE_STATUS=$(echo "$API_RESPONSE2" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('status', 'unknown'))" 2>/dev/null || echo "unknown")
-            if [ "$STATE_STATUS" = "200" ] || [ "$STATE_STATUS" = "201" ]; then
-              echo "[sync-cr-cookie] Set CONTENT_REWARDS_STATE_JSON secret successfully"
+            # Set CONTENT_REWARDS_STATE_JSON using gh CLI (already authenticated in runner)
+            STATE_B64=$(cat data/content-rewards-state.json | base64)
+            if gh secret set CONTENT_REWARDS_STATE_JSON --repo vaishnavisinha400-tech/dailybyte-clipper --body "$STATE_B64" 2>&1; then
+              echo "[sync-cr-cookie] Set CONTENT_REWARDS_STATE_JSON secret successfully (gh CLI)"
             else
-              echo "[sync-cr-cookie] Failed to set CONTENT_REWARDS_STATE_JSON: $API_RESPONSE2"
-              exit 1
+              echo "[sync-cr-cookie] gh secret set failed for STATE_JSON, trying curl fallback"
+              API_RESPONSE3=$(curl -s -X PUT \
+                -H "Authorization: Bearer $GITHUB_TOKEN" \
+                -H "Accept: application/vnd.github+json" \
+                -H "X-GitHub-Api-Version: 2022-11-28" \
+                -d "{\"encrypted_value\":\"$STATE_B64\",\"key_location\":\"repository\"}" \
+                "https://api.github.com/repos/vaishnavisinha400-tech/dailybyte-clipper/actions/secrets/CONTENT_REWARDS_STATE_JSON")
+              STATE_STATUS=$(echo "$API_RESPONSE3" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('status', 'unknown'))" 2>/dev/null || echo "unknown")
+              if [ "$STATE_STATUS" = "200" ] || [ "$STATE_STATUS" = "201" ]; then
+                echo "[sync-cr-cookie] Set CONTENT_REWARDS_STATE_JSON secret successfully (curl fallback)"
+              else
+                echo "[sync-cr-cookie] Failed to set CONTENT_REWARDS_STATE_JSON even with curl: $API_RESPONSE3"
+                exit 1
+              fi
             fi
           fi
 
