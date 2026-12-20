@@ -15,16 +15,25 @@ export default function HomePage() {
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
+    let mounted = true;
+
     async function loadData() {
       const [campaignsData, queueData] = await Promise.all([
         fetchCampaigns(),
         fetchPublishedQueue(),
       ]);
-      setCampaigns(campaignsData);
-      setPublishedQueue(queueData);
-      setIsLoading(false);
+      if (mounted) {
+        setCampaigns(campaignsData);
+        setPublishedQueue(queueData);
+        setIsLoading(false);
+      }
     }
+
     loadData();
+
+    return () => {
+      mounted = false;
+    };
   }, []);
 
   if (isLoading) {
