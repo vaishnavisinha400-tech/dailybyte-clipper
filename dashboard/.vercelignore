@@ -1,4 +1,5 @@
-# Ignore Anthropic CLI cachedesign-refs
+# Ignore Anthropic CLI cachedesign-refs (at workspace root)
+D:clipdashboard.cachedesign-refs
 clipdashboard.cachedesign-refs
 
 # Ignore unrelated sibling directories (at parent level)

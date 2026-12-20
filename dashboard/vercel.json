@@ -1,5 +1,5 @@
 {
-  "buildCommand": "next build",
+  "buildCommand": "npx tsc --noEmit && next build",
   "devCommand": "next dev",
   "framework": "nextjs"
 }

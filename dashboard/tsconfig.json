@@ -24,11 +24,14 @@
   },
   "include": [
     "next-env.d.ts",
-    "**/*.ts",
-    "**/*.tsx",
+    "app/**/*.ts",
+    "app/**/*.tsx",
+    "lib/**/*.ts",
+    "components/**/*.ts",
+    "components/**/*.tsx",
     ".next/types/**/*.ts",
     ".next/dev/types/**/*.ts",
     "**/*.mts"
   ],
-  "exclude": ["node_modules", "clipdashboard.cachedesign-refs/**", "clipdashboard.cachedesign-refs/gallery/**", "clipdashboard.cachedesign-refs/cli/**"]
+  "exclude": ["node_modules", "clipdashboard.cachedesign-refs", "clipdashboard.cachedesign-refs/gallery", "clipdashboard.cachedesign-refs/cli"]
 }
