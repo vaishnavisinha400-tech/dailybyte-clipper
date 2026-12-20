@@ -63,7 +63,7 @@ export default function SchedulePage() {
                   </span>
                 </label>
                 <Link
-                  href="/"
+                  href="/campaigns"
                   className="text-xs text-primary hover:text-foreground transition-colors"
                   title="Back to campaigns"
                 >

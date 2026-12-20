@@ -5,7 +5,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { fetchCampaigns, saveCampaigns, exportCampaignsJson } from "@/lib/data-service";
+import { fetchCampaigns, saveCampaigns } from "@/lib/data-service";
 import type { Campaign } from "@/lib/types";
 
 export default function CampaignsPage() {
@@ -73,7 +73,7 @@ export default function CampaignsPage() {
       <h1 className="text-2xl font-semibold mb-6">Campaign Control</h1>
 
       {/* Add New Campaign Form */}
-      <div className="mb-6 rounded-xl border border-border bg-card p-4">
+      <div className="rounded-xl border border-border bg-card p-4 mb-6">
         <h2 className="text-base font-medium mb-3">Add New Campaign</h2>
         <div className="space-y-3">
           <div>
@@ -196,7 +196,7 @@ export default function CampaignsPage() {
         <div className="flex gap-3">
           <button
             onClick={() => {
-              const json = exportCampaignsJson();
+              const json = JSON.stringify(campaigns, null, 2);
               const blob = new Blob([json], { type: "application/json" });
               const url = URL.createObjectURL(blob);
               const a = document.createElement("a");
@@ -211,7 +211,7 @@ export default function CampaignsPage() {
           </button>
           <button
             onClick={() => {
-              const json = exportCampaignsJson();
+              const json = JSON.stringify(campaigns, null, 2);
               const blob = new Blob([json], { type: "application/json" });
               const url = URL.createObjectURL(blob);
               const a = document.createElement("a");

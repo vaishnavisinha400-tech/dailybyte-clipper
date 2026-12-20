@@ -36,37 +36,33 @@ export default function AgentsPage() {
     loadCampaigns();
   }, []);
 
-  // Crew assignments for the 15 agents
+  // Crew assignments for the 15 agents (total, not 20)
+  // Crew A: 3 agents, Crew B: 4 agents, Crew C: 5 agents, Crew D: 3 agents
   const crewAGents = [
     { id: "agent-1", name: "Creative Director", status: "active" },
     { id: "agent-2", name: "Clip Editor", status: "active" },
-    { id: "agent-3", name: "Quality Check", status: "active" },
-    { id: "agent-4", name: "Metadata", status: "active" },
-    { id: "agent-5", name: "Thumbnails", status: "paused" },
+    { id: "agent-3", name: "Quality Check", status: "paused" },
   ];
 
   const crewBGents = [
-    { id: "agent-6", name: "Caption Bot", status: "active" },
-    { id: "agent-7", name: "Hashtag Gen", status: "active" },
-    { id: "agent-8", name: "Tag Optimizer", status: "active" },
-    { id: "agent-9", name: "Format Bot", status: "active" },
-    { id: "agent-10", name: "Audit", status: "guarded" },
+    { id: "agent-4", name: "Caption Bot", status: "active" },
+    { id: "agent-5", name: "Hashtag Gen", status: "active" },
+    { id: "agent-6", name: "Tag Optimizer", status: "active" },
+    { id: "agent-7", name: "Format Bot", status: "active" },
   ];
 
   const crewCGents = [
-    { id: "agent-11", name: "CR Client", status: "active" },
-    { id: "agent-12", name: "Poster", status: "active" },
-    { id: "agent-13", name: "Scheduler", status: "active" },
-    { id: "agent-14", name: "Notifier", status: "active" },
-    { id: "agent-15", name: "Fallback", status: "active" },
+    { id: "agent-8", name: "CR Client", status: "active" },
+    { id: "agent-9", name: "Poster", status: "active" },
+    { id: "agent-10", name: "Scheduler", status: "active" },
+    { id: "agent-11", name: "Notifier", status: "active" },
+    { id: "agent-12", name: "Fallback", status: "active" },
   ];
 
   const crewDGents = [
-    { id: "agent-16", name: "Monitor", status: "active" },
-    { id: "agent-17", name: "Recovery", status: "active" },
-    { id: "agent-18", name: "Logger", status: "active" },
-    { id: "agent-19", name: "Reporter", status: "active" },
-    { id: "agent-20", name: "Analyzer", status: "active" },
+    { id: "agent-13", name: "Monitor", status: "active" },
+    { id: "agent-14", name: "Recovery", status: "active" },
+    { id: "agent-15", name: "Logger", status: "active" },
   ];
 
   return (
@@ -81,7 +77,7 @@ export default function AgentsPage() {
       </p>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {/* Crew A */}
+        {/* Crew A - 3 agents */}
         <div className="rounded-xl border border-primary/20 bg-primary/5 p-4">
           <div className="flex items-center justify-between mb-3">
             <h2 className="text-sm font-medium text-primary">
@@ -98,7 +94,7 @@ export default function AgentsPage() {
           </div>
         </div>
 
-        {/* Crew B */}
+        {/* Crew B - 4 agents */}
         <div className="rounded-xl border border-primary/20 bg-primary/5 p-4">
           <div className="flex items-center justify-between mb-3">
             <h2 className="text-sm font-medium text-primary">
@@ -115,7 +111,7 @@ export default function AgentsPage() {
           </div>
         </div>
 
-        {/* Crew C */}
+        {/* Crew C - 5 agents */}
         <div className="rounded-xl border border-primary/20 bg-primary/5 p-4">
           <div className="flex items-center justify-between mb-3">
             <h2 className="text-sm font-medium text-primary">
@@ -132,7 +128,7 @@ export default function AgentsPage() {
           </div>
         </div>
 
-        {/* Crew D */}
+        {/* Crew D - 3 agents */}
         <div className="rounded-xl border border-primary/20 bg-primary/5 p-4">
           <div className="flex items-center justify-between mb-3">
             <h2 className="text-sm font-medium text-primary">

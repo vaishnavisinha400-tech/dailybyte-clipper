@@ -38,7 +38,7 @@ export default function HomePage() {
   return (
     <main className="min-h-screen bg-background p-6">
       <nav className="mb-8 border-b border-border pb-4">
-        <div className="max-w-7xl mx-auto flex items-center gap-8">
+        <div className="max-w-7xl mx-auto flex items-center gap-2">
           <Link
             href="/"
             className="flex items-center gap-2 text-primary hover:text-foreground transition-colors"
@@ -59,7 +59,13 @@ export default function HomePage() {
             <span className="font-semibold">DailyByte</span>
           </Link>
 
-          <div className="hidden md:flex items-center gap-6">
+          <div className="flex items-center gap-6">
+            <Link
+              href="/campaigns"
+              className="text-sm font-medium hover:text-foreground transition-colors"
+            >
+              Overview
+            </Link>
             <Link
               href="/campaigns"
               className="text-sm font-medium hover:text-foreground transition-colors"
@@ -98,7 +104,7 @@ export default function HomePage() {
 
       <div className="mt-8 grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
         {/* Campaign Control Card */}
-        <div className="group rounded-xl border border-border bg-card p-6 transition-all hover:border-primary/20 group-data-[state=open]:border-primary/20">
+        <div className="rounded-xl border border-border bg-card p-6 transition-colors hover:border-primary/20">
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-xl font-semibold">Campaign Control</h2>
             <button
@@ -164,7 +170,7 @@ export default function HomePage() {
         </div>
 
         {/* Schedule Manager Card */}
-        <div className="group rounded-xl border border-border bg-card p-6 transition-all hover:border-primary/20">
+        <div className="rounded-xl border border-border bg-card p-6 transition-colors hover:border-primary/20">
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-xl font-semibold">Schedule Manager</h2>
             <button
@@ -206,7 +212,7 @@ export default function HomePage() {
         </div>
 
         {/* Manual Bridge Queue Card */}
-        <div className="group rounded-xl border border-border bg-card p-6 transition-all hover:border-primary/20">
+        <div className="rounded-xl border border-border bg-card p-6 transition-colors hover:border-primary/20">
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-xl font-semibold">Manual Bridge Queue</h2>
             <button
@@ -233,9 +239,7 @@ export default function HomePage() {
                   </span>
                   <span
                     className={`px-2 py-1 text-xs rounded ${
-                      clip.submitted
-                        ? "bg-success/10 text-success"
-                        : "bg-warning/10 text-warning"
+                      clip.submitted ? "bg-success/10 text-success" : "bg-warning/10 text-warning"
                     }`}
                   >
                     {clip.submitted ? "Submitted" : "Pending"}
@@ -275,7 +279,7 @@ export default function HomePage() {
         </div>
 
         {/* 15-Agent CrewAI Status Panel Card */}
-        <div className="group rounded-xl border border-border bg-card p-6 transition-all hover:border-primary/20">
+        <div className="rounded-xl border border-border bg-card p-6 transition-colors hover:border-primary/20">
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-xl font-semibold">15-Agent CrewAI Status Panel</h2>
             <button
@@ -297,33 +301,33 @@ export default function HomePage() {
               </span>
               <span className="w-px h-4 bg-border"></span>
               <span
-                className="w-whitespace-nowrap text-xs font-medium rounded bg-muted/30 text-muted-foreground px-2 py-1"
+                className="whitespace-nowrap text-xs font-medium rounded bg-muted/30 text-muted-foreground px-2 py-1"
               >
                 Crew B
               </span>
             </div>
             <div className="flex items-center gap-2 mb-2">
               <span
-                className="w-whitespace-nowrap text-xs font-medium rounded bg-primary/10 text-primary px-2 py-1"
+                className="whitespace-nowrap text-xs font-medium rounded bg-primary/10 text-primary px-2 py-1"
               >
                 Crew C
               </span>
               <span className="w-px h-4 bg-border"></span>
               <span
-                className="w-whitespace-nowrap text-xs font-medium rounded bg-muted/30 text-muted-foreground px-2 py-1"
+                className="whitespace-nowrap text-xs font-medium rounded bg-muted/30 text-muted-foreground px-2 py-1"
               >
                 Crew D
               </span>
             </div>
             <div className="flex items-center gap-2">
               <span
-                className="w-whitespace-nowrap text-xs font-medium rounded bg-destructive/10 text-destructive px-2 py-1"
+                className="whitespace-nowrap text-xs font-medium rounded bg-destructive/10 text-destructive px-2 py-1"
               >
                 TJR GUARDED
               </span>
               <span className="w-px h-4 bg-border"></span>
               <span
-                className="w-whitespace-nowrap text-xs font-medium rounded bg-muted/30 text-muted-foreground px-2 py-1"
+                className="whitespace-nowrap text-xs font-medium rounded bg-muted/30 text-muted-foreground px-2 py-1"
               >
                 Active-Status Guard: TJR campaign closed — skipped
               </span>
