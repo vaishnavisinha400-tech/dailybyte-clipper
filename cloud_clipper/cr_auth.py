@@ -221,9 +221,12 @@ class ContentRewardsAuthManager:
     async def _validate_session(self, session: SessionData) -> bool:
         """Validate session against Content Rewards API.
 
-        Treats 404 on the validation endpoint as "endpoint unconfirmed" rather than
-        "expired cookie" — if we have non-empty cookies/storage_state, a 404 may mean
-        the probe path doesn't exist, not that the session is invalid.
+        Properly detects:
+        - HTTP 200 with JSON content-type → valid session
+        - HTTP 401/403 → expired/invalid session
+        - HTTP 404 → endpoint path issue, not session expiry (if we have cookies/state)
+        - HTML response (non-JSON) → redirect to login, treat as unauthenticated
+        - Any other status → invalid session
         """
         try:
             import httpx
@@ -239,22 +242,32 @@ class ContentRewardsAuthManager:
                     content_type = resp.headers.get("content-type", "").lower()
                     if "application/json" in content_type:
                         return True
-                    # HTML response = redirect to login
+                    # HTML response = redirect to login, not a valid JSON session
+                    logger.warning(
+                        "Session validation returned HTML response (non-JSON) for %s — treating as unauthenticated",
+                        self.validate_endpoint,
+                    )
                     return False
                 elif resp.status_code in (401, 403):
+                    logger.warning(
+                        "Session validation returned HTTP %d for %s — session expired/invalid",
+                        resp.status_code,
+                        self.validate_endpoint,
+                    )
                     return False
                 elif resp.status_code == 404:
                     # 404 on a guessed probe endpoint is not a session expiry signal
-                    # if we have real cookies or saved state. Log and treat as unconfirmed.
+                    # if we have real cookies/state, don't immediately reject; allow
+                    # the caller to proceed with the session. If no cookies/state, still fail.
                     logger.warning(
                         "Session validation returned HTTP 404 for %s — treating as endpoint unconfirmed, not expired",
                         self.validate_endpoint,
                     )
-                    # If we have actual cookies/state, don't immediately reject; allow
-                    # the caller to proceed with the session. If no cookies/state, still fail.
                     return bool(session.cookies or session.storage_state.get("cookies"))
                 else:
-                    logger.warning("Session validation returned HTTP %d", resp.status_code)
+                    logger.warning(
+                        "Session validation returned HTTP %d for %s", resp.status_code, self.validate_endpoint
+                    )
                     return False
         except Exception as e:
             logger.warning("Session validation error: %s", e)
