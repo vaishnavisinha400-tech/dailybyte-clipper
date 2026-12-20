@@ -1,7 +1,8 @@
 {
   "processed_sources": [
     "01a27f4a-c018-7da3-a0b4-58c509b40051",
-    "01a26b04-7158-7a78-91cf-1f5a0a4ed6f2"
+    "01a26b04-7158-7a78-91cf-1f5a0a4ed6f2",
+    "01a28450-af50-79e8-ab9e-cfa3f4b8b9e5"
   ],
   "posted_clips": [
     {
@@ -21,9 +22,19 @@
       "campaign_title": "TJR $100,000 Clipping Campaign",
       "reel_permalink": "https://www.instagram.com/reel/DhDaySfhKz2/",
       "submitted": false
+    },
+    {
+      "date": "2026-12-20",
+      "timestamp": "2026-12-20T14:52:12.174794+00:00",
+      "source_id": "01a28450-af50-79e8-ab9e-cfa3f4b8b9e5",
+      "campaign_id": "a2730f07-3202-4e24-8b92-9d7a34e29383",
+      "campaign_title": "TJR $100,000 Clipping Campaign",
+      "reel_permalink": "https://www.instagram.com/reel/DhLKLehMu0M/",
+      "submitted": false
     }
   ],
   "daily_post_counts": {
-    "2026-12-17": 2
+    "2026-12-17": 2,
+    "2026-12-20": 1
   }
 }
