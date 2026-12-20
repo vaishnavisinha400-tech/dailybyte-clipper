@@ -11,13 +11,33 @@ export interface CampaignRule {
   aspect_ratio: string;
   banned_words: string[];
   notes: string;
+  brief_url?: string;
+  drive_url?: string;
+  assets_path?: string;
 }
 
 export interface ScheduleConfig {
   enabled: boolean;
+  // Basic scheduling
   cron: string;
   timezone: string;
-  max_clips_per_run: number;
+  // How many clips to produce per day
+  clips_per_day: number;
+  // How many clips per run (batch size)
+  clips_per_run: number;
+  // Advanced scheduling
+  // Select which active campaign to schedule (empty = this campaign itself)
+  target_campaign_id?: string;
+  // Day-of-week selection (0=Sunday, 1=Monday, ..., 6=Saturday)
+  days_of_week: number[];
+  // Time slots for posting (hours in 24h format, count = clips_per_day)
+  time_slots: number[];
+  // Termination date (optional, ISO string; when set, scheduling stops after this date)
+  termination_date?: string;
+  // If true, schedule repeats indefinitely; if false, stops after termination_date
+  recurring: boolean;
+  // Total campaign duration in days (optional)
+  campaign_duration_days?: number;
 }
 
 export interface Campaign {

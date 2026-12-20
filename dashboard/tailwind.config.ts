@@ -8,10 +8,12 @@ export const oklchColors = {
   cardForeground: "oklch(0.145 0 0)",
   border: "oklch(0.85 0 0)",
   accent: "oklch(0.21 0.2 264.361)",
-  primary: "oklch(0.21 0.2 264.361)",
+  primary: "oklch(0.25 0.18 258.361)",
   primaryForeground: "oklch(1 0 0)",
   secondary: "oklch(0.967 0 0)",
   secondaryForeground: "oklch(0 0 0)",
+  success: "oklch(0.5 0.2 140)",
+  successForeground: "oklch(1 0 0)",
   destructive: "oklch(0.577 0.247 27.325)",
   destructiveForeground: "oklch(0 0 0)",
 };

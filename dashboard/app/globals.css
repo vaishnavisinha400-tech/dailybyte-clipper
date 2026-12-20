@@ -1,4 +1,4 @@
-/* Tailwind v4 + flat, minimalist design - editorial dark/light */
+﻿/* Tailwind v4 + flat, minimalist design - editorial dark/light */
 @import "tailwindcss";
 
 /* Root design tokens - flat editorial, no gradients */
@@ -10,10 +10,12 @@
   --card-foreground: oklch(0.145 0 0);
   --border: oklch(0.85 0 0);
   --accent: oklch(0.21 0.2 264.361);
-  --primary: oklch(0.21 0.2 264.361);
+  --primary: oklch(0.25 0.18 258.361);
   --primary-foreground: oklch(1 0 0);
   --secondary: oklch(0.967 0 0);
   --secondary-foreground: oklch(0 0 0);
+  --success: oklch(0.5 0.2 140);
+  --success-foreground: oklch(1 0 0);
   --destructive: oklch(0.577 0.247 27.325);
   --destructive-foreground: oklch(0 0 0);
 }
@@ -22,15 +24,17 @@
 .dark {
   --background: oklch(0.145 0 0);
   --foreground: oklch(1 0 0);
-  --muted: oklh(0.588 0.027 264.441);
+  --muted: oklch(0.588 0.027 264.441);
   --card: oklch(0.2 0 0);
   --card-foreground: oklch(0.918 0 0);
   --border: oklch(0.3 0 0);
   --accent: oklch(0.595 0.277 265.163);
-  --primary: oklch(0.595 0.277 265.163);
+  --primary: oklch(0.52 0.22 262.163);
   --primary-foreground: oklch(0 0 0);
   --secondary: oklch(0.6 0.15 150);
   --secondary-foreground: oklch(0 0 0);
+  --success: oklch(0.65 0.2 135);
+  --success-foreground: oklch(1 0 0);
   --destructive: oklch(0.577 0.247 27.325);
   --destructive-foreground: oklch(0 0 0);
 }
