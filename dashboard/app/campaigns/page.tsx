@@ -11,6 +11,10 @@ import type { Campaign } from "@/lib/types";
 export default function CampaignsPage() {
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [newCampaignName, setNewCampaignName] = useState("");
+  const [newBriefUrl, setNewBriefUrl] = useState("");
+  const [newDriveUrl, setNewDriveUrl] = useState("");
+  const [newSourceUrl, setNewSourceUrl] = useState("");
+  const [newAssetPath, setNewAssetPath] = useState("");
   const [showDropModal, setShowDropModal] = useState(false);
   const [dropCampaignId, setDropCampaignId] = useState<string | null>(null);
 
@@ -25,6 +29,11 @@ export default function CampaignsPage() {
   const handleSave = async () => {
     if (!newCampaignName.trim()) return;
 
+    const notesParts = [];
+    if (newBriefUrl.trim()) notesParts.push(`Brief: ${newBriefUrl.trim()}`);
+    if (newDriveUrl.trim()) notesParts.push(`Drive: ${newDriveUrl.trim()}`);
+    if (newAssetPath.trim()) notesParts.push(`Logo/Asset: ${newAssetPath.trim()}`);
+
     const newCampaign: Campaign = {
       id: crypto.randomUUID(),
       name: newCampaignName.trim(),
@@ -34,21 +43,25 @@ export default function CampaignsPage() {
         max_duration_sec: 60,
         aspect_ratio: "9:16",
         banned_words: [],
-        notes: "",
+        notes: notesParts.join(" | "),
       },
       schedule: {
-        enabled: false,
+        enabled: true,
         cron: "0 10 * * *",
         timezone: "Asia/Kolkata",
         max_clips_per_run: 1,
       },
-      sources: [],
+      sources: newSourceUrl.trim() ? [newSourceUrl.trim()] : [],
     };
 
     const updated: Campaign[] = [...campaigns, newCampaign];
     await saveCampaigns(updated);
     setCampaigns(updated);
     setNewCampaignName("");
+    setNewBriefUrl("");
+    setNewDriveUrl("");
+    setNewSourceUrl("");
+    setNewAssetPath("");
   };
 
   const handleToggle = async (campaignId: string, newStatus: "active" | "paused" | "closed") => {
@@ -74,26 +87,70 @@ export default function CampaignsPage() {
 
       {/* Add New Campaign Form */}
       <div className="rounded-xl border border-border bg-card p-4 mb-6">
-        <h2 className="text-base font-medium mb-3">Add New Campaign</h2>
-        <div className="space-y-3">
+        <h2 className="text-base font-medium mb-3">Add New Campaign & Resources</h2>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-3">
           <div>
-            <label className="text-sm text-foreground mb-1">
-              Campaign Name
+            <label className="text-xs text-muted-foreground block mb-1">
+              Campaign Name *
             </label>
             <input
               value={newCampaignName}
               onChange={(e) => setNewCampaignName(e.target.value)}
-              placeholder="e.g. TJR $100,000 Clipping Campaign"
-              className="w-full rounded border border-border px-3 py-2 focus:ring-2 focus:ring-primary outline-none"
+              placeholder="e.g. Reach Clipping - Read Campaign"
+              className="w-full rounded border border-border px-3 py-2 text-sm focus:ring-2 focus:ring-primary outline-none bg-background"
             />
           </div>
-          <button
-            onClick={handleSave}
-            className="w-full rounded border border-primary bg-primary text-primary-foreground py-2 px-4 hover:bg-primary/90 transition-colors"
-          >
-            Create Campaign
-          </button>
+          <div>
+            <label className="text-xs text-muted-foreground block mb-1">
+              Source Video URL (YouTube)
+            </label>
+            <input
+              value={newSourceUrl}
+              onChange={(e) => setNewSourceUrl(e.target.value)}
+              placeholder="https://www.youtube.com/watch?v=..."
+              className="w-full rounded border border-border px-3 py-2 text-sm focus:ring-2 focus:ring-primary outline-none bg-background"
+            />
+          </div>
+          <div>
+            <label className="text-xs text-muted-foreground block mb-1">
+              Brief / Guidelines Link
+            </label>
+            <input
+              value={newBriefUrl}
+              onChange={(e) => setNewBriefUrl(e.target.value)}
+              placeholder="https://reachclipping.whop.site/brief/..."
+              className="w-full rounded border border-border px-3 py-2 text-sm focus:ring-2 focus:ring-primary outline-none bg-background"
+            />
+          </div>
+          <div>
+            <label className="text-xs text-muted-foreground block mb-1">
+              Google Drive Assets Folder
+            </label>
+            <input
+              value={newDriveUrl}
+              onChange={(e) => setNewDriveUrl(e.target.value)}
+              placeholder="https://drive.google.com/drive/folders/..."
+              className="w-full rounded border border-border px-3 py-2 text-sm focus:ring-2 focus:ring-primary outline-none bg-background"
+            />
+          </div>
+          <div className="md:col-span-2">
+            <label className="text-xs text-muted-foreground block mb-1">
+              Local Asset Path (Logos, Overlays, Wordmarks)
+            </label>
+            <input
+              value={newAssetPath}
+              onChange={(e) => setNewAssetPath(e.target.value)}
+              placeholder="C:\Users\dell\Downloads\Read_Wordmark_Mono_white.png"
+              className="w-full rounded border border-border px-3 py-2 text-sm focus:ring-2 focus:ring-primary outline-none bg-background"
+            />
+          </div>
         </div>
+        <button
+          onClick={handleSave}
+          className="w-full rounded border border-primary bg-primary text-primary-foreground py-2 px-4 hover:bg-primary/90 transition-colors text-sm font-medium"
+        >
+          Create Campaign with Resources
+        </button>
       </div>
 
       {/* Campaigns List */}
@@ -107,50 +164,69 @@ export default function CampaignsPage() {
         {campaigns.map((campaign) => (
           <div
             key={campaign.id}
-            className="flex items-center justify-between rounded border border-border bg-card p-4 group-hover:border-primary/20 transition-colors"
+            className="rounded border border-border bg-card p-4 group-hover:border-primary/20 transition-colors"
           >
-            <div className="flex items-center gap-3">
-              <span
-                className={`text-base font-medium ${campaign.status === "closed" ? "text-muted-foreground" : "text-foreground"}`}
-              >
-                {campaign.name}
-              </span>
-              <span
-                className={`px-2 py-1 text-xs rounded ${
-                  campaign.status === "closed"
-                    ? "bg-muted/30 text-muted-foreground"
-                    : campaign.status === "paused"
-                      ? "bg-warning/10 text-warning"
-                      : "bg-primary/10 text-primary"
-                }`}
-              >
-                {campaign.status}
-              </span>
+            <div className="flex items-center justify-between mb-2">
+              <div className="flex items-center gap-3">
+                <span
+                  className={`text-base font-medium ${campaign.status === "closed" ? "text-muted-foreground" : "text-foreground"}`}
+                >
+                  {campaign.name}
+                </span>
+                <span
+                  className={`px-2 py-0.5 text-xs rounded ${
+                    campaign.status === "closed"
+                      ? "bg-muted/30 text-muted-foreground"
+                      : campaign.status === "paused"
+                        ? "bg-warning/10 text-warning"
+                        : "bg-primary/10 text-primary"
+                  }`}
+                >
+                  {campaign.status}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                {campaign.status !== "closed" && (
+                  <button
+                    onClick={() => handleToggle(campaign.id, campaign.status === "active" ? "paused" : "active")}
+                    className="text-xs rounded border border-primary bg-primary/10 text-primary py-1 px-2 hover:bg-primary/20 transition-colors"
+                    title={campaign.status === "active" ? "Pause campaign" : "Activate campaign"}
+                  >
+                    {campaign.status === "active" ? "Pause" : "Activate"}
+                  </button>
+                )}
+                {campaign.status !== "closed" && (
+                  <button
+                    onClick={() => {
+                      setDropCampaignId(campaign.id);
+                      setShowDropModal(true);
+                    }}
+                    className="text-xs rounded border border-destructive bg-destructive/10 text-destructive py-1 px-2 hover:bg-destructive/20 transition-colors"
+                    title="Drop campaign"
+                  >
+                    ⨉ Drop
+                  </button>
+                )}
+              </div>
             </div>
-            <div className="flex items-center gap-2">
-              {/* Toggle button - only for non-closed campaigns */}
-              {campaign.status !== "closed" && (
-                <button
-                  onClick={() => handleToggle(campaign.id, campaign.status === "active" ? "paused" : "active")}
-                  className="text-xs rounded border border-primary bg-primary/10 text-primary py-1 px-2 hover:bg-primary/20 transition-colors"
-                  title={campaign.status === "active" ? "Pause campaign" : "Activate campaign"}
-                >
-                  {campaign.status === "active" ? "Pause" : "Activate"}
-                </button>
-              )}
 
-              {/* Drop button - only for non-closed campaigns */}
-              {campaign.status !== "closed" && (
-                <button
-                  onClick={() => {
-                    setDropCampaignId(campaign.id);
-                    setShowDropModal(true);
-                  }}
-                  className="text-xs rounded border border-destructive bg-destructive/10 text-destructive py-1 px-2 hover:bg-destructive/20 transition-colors"
-                  title="Drop campaign"
-                >
-                  ⨉ Drop
-                </button>
+            {/* Campaign Resources & Rules */}
+            <div className="text-xs text-muted-foreground space-y-1 mt-2 border-t border-border pt-2">
+              {campaign.sources && campaign.sources.length > 0 && (
+                <div>
+                  <span className="font-semibold text-foreground">Source Video:</span>{" "}
+                  {campaign.sources.map((s, idx) => (
+                    <a key={idx} href={s} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline ml-1">
+                      {s}
+                    </a>
+                  ))}
+                </div>
+              )}
+              {campaign.rules?.notes && (
+                <div>
+                  <span className="font-semibold text-foreground">Resources / Notes:</span>{" "}
+                  <span className="text-foreground/80">{campaign.rules.notes}</span>
+                </div>
               )}
             </div>
           </div>
