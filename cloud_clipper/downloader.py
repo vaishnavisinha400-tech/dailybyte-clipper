@@ -887,6 +887,24 @@ def _run_download(
                 subprocess.run(cmd4, capture_output=True, text=True, check=True)
             except subprocess.CalledProcessError:
                 pass
+            # Final fallback: download without format specification, letting yt-dlp pick best available
+            # This handles cases where format selectors are blocked by anti-bot challenges
+            # but the default format may still work
+            cmd5 = [
+                "yt-dlp",
+                "--no-warnings",
+                *_cookie_args(url),
+                "--no-playlist",
+                "--match-filter",
+                "True",
+                "--remote-components",
+                "ejs:github",
+                "-o", video_template, url,
+            ]
+            try:
+                subprocess.run(cmd5, capture_output=True, text=True, check=True)
+            except subprocess.CalledProcessError:
+                pass
         else:
             raise
 
