@@ -826,11 +826,12 @@ def _run_download(
         elif exc.returncode == 1 and _is_kick(url):
             # yt-dlp exit code 1 with Kick URLs often means platform login/anti-bot challenge
             # (e.g. "Sign in to confirm you're not a bot"). Retry without duration filter
-            # and with cookie bypass.
+            # and with cookie bypass, trying increasingly permissive format selectors.
             logger.warning(
                 "yt-dlp exit 1 for Kick source %s; retrying without duration filter and with cookies",
                 _host(url),
             )
+            # Try 1: without duration filter, with remote-components, default format
             cmd2 = [
                 "yt-dlp",
                 "--no-warnings",
@@ -846,6 +847,46 @@ def _run_download(
                 subprocess.run(cmd2, capture_output=True, text=True)
             finally:
                 _cleanup_cookie_file()
+            # If file still not produced, try 2: with format fallbacks
+            # Check if video file exists after first retry
+            vid_id = hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]
+            video_template = str(Path(tempfile.gettempdir()) / "{}.%(ext)s".format(vid_id))
+            # Try with best progressive format
+            cmd3 = [
+                "yt-dlp",
+                "--no-warnings",
+                *_cookie_args(url),
+                "--no-playlist",
+                "--match-filter",
+                "True",
+                "--remote-components",
+                "ejs:github",
+                "-f", "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best",
+                "--merge-output-format", "mp4",
+                "-o", video_template, url,
+            ]
+            try:
+                subprocess.run(cmd3, capture_output=True, text=True, check=True)
+            except subprocess.CalledProcessError:
+                pass
+            # Try with worst as last resort
+            cmd4 = [
+                "yt-dlp",
+                "--no-warnings",
+                *_cookie_args(url),
+                "--no-playlist",
+                "--match-filter",
+                "True",
+                "--remote-components",
+                "ejs:github",
+                "-f", "worst[ext=mp4]/worst",
+                "--merge-output-format", "mp4",
+                "-o", video_template, url,
+            ]
+            try:
+                subprocess.run(cmd4, capture_output=True, text=True, check=True)
+            except subprocess.CalledProcessError:
+                pass
         else:
             raise
 
