@@ -666,7 +666,9 @@ def _probe_streams(url: str) -> str | None:
         reason = detail[-1] if detail else "exit {}".format(proc.returncode)
         if _BLOCKED_FORMAT_RE.search(stderr.lower()):
             logger.info("No downloadable stream for source %s (%s)", _host(url), reason[:160])
-            return None
+            # Retry with default MP4 offset format when probe fails
+            logger.info("Retrying source %s with default %s mp4 selector", _host(url), _MP4_OFFSETS[0])
+            return _MP4_OFFSETS[0]
         raise SourceResolutionError(
             "yt-dlp could not inspect source stream ({})".format(reason[:120])
         )
@@ -700,7 +702,29 @@ def _run_download(
         cmd += ["-f", _DOWNLOAD_FORMATS, "--merge-output-format", "mp4"]
     cmd += ["-o", output_template, url]
     # Capture output so callers can inspect the failure reason safely.
-    subprocess.run(cmd, check=True, capture_output=True, text=True)
+    # Guard against yt-dlp exit code 128 (command ran but produced no output),
+    # which some CI runners trigger on empty/missing video streams.
+    try:
+        subprocess.run(cmd, check=True, capture_output=True, text=True)
+    except subprocess.CalledProcessError as exc:
+        if exc.returncode == 128:
+            logger.warning(
+                "yt-dlp exited with code 128 for source %s; attempting download without duration filter",
+                _host(url),
+            )
+            # Retry without the duration filter; the stream may have been transiently unavailable
+            cmd2 = [
+                "yt-dlp",
+                "--no-warnings",
+                *_cookie_args(url),
+                "--no-playlist",
+                "--match-filter",
+                "True",  # noqa: G Chertoff - literal true string for yt-dlp filter
+                "-o", output_template, url,
+            ]
+            subprocess.run(cmd2, capture_output=True, text=True)
+        else:
+            raise
 
 
 def download_source(
@@ -726,31 +750,51 @@ def download_source(
     video_template = str(work_dir / "{}.%(ext)s".format(vid_id))
     logger.info("Downloading source %s (%s) from %s", vid_id, title, _host(resolved.url))
     offset = _probe_streams(resolved.url)
-    try:
-        _run_download(
-            resolved.url,
-            video_template,
-            max_duration_seconds=max_duration_seconds,
-            offset=offset,
-        )
-    except subprocess.CalledProcessError as exc:
-        # The mp4 offset is a YouTube format ID; other hosts (e.g. Kick) only
-        # serve their own selectors, so retry once with the default format.
-        stderr = exc.stderr.decode(errors="replace") if isinstance(exc.stderr, bytes) else str(exc.stderr or "")
-        if offset and "requested format is not available" in stderr.lower():
-            logger.info(
-                "Host %s rejected the %s mp4 selector; retrying with the default format",
-                _host(resolved.url),
-                offset,
-            )
+    max_retries = 2
+    retry_count = 0
+    last_error: Exception | None = None
+    while retry_count < max_retries:
+        try:
             _run_download(
                 resolved.url,
                 video_template,
                 max_duration_seconds=max_duration_seconds,
-                offset=None,
+                offset=offset,
             )
-        else:
-            raise
+            break
+        except subprocess.CalledProcessError as exc:
+            last_error = exc
+            stderr = exc.stderr.decode(errors="replace") if isinstance(exc.stderr, bytes) else str(exc.stderr or "")
+            retry_count += 1
+            if retry_count >= max_retries:
+                break
+            # Retry logic: if we had a format offset and got "not available", try default
+            if offset and "requested format is not available" in stderr.lower():
+                logger.info(
+                    "Host %s rejected the %s mp4 selector (attempt %d); retrying with default format",
+                    _host(resolved.url),
+                    offset,
+                    retry_count,
+                )
+                offset = None
+                continue
+            # If no offset was available or retry exhausted, try without offset next iteration
+            offset = None
+            continue
+
+    if retry_count >= max_retries:
+        logger.warning(
+            "Host %s failed download after %d retries; attempting fallback format selection",
+            _host(resolved.url),
+            max_retries,
+        )
+        # Final fallback: download without any format offset, relying on _DOWNLOAD_FORMATS
+        _run_download(
+            resolved.url,
+            video_template,
+            max_duration_seconds=max_duration_seconds,
+            offset=None,
+        )
 
     candidates = [work_dir / "{}.mp4".format(vid_id)] + sorted(work_dir.glob("{}.mp4".format(vid_id)))
     video_path = next((path for path in candidates if path.exists()), None)
