@@ -1007,6 +1007,9 @@ def download_source(
         )
 
     # --- Post-retry Kick VOD NOT_FOUND handling ---
+    # Check for Kick VOD NOT_FOUND before checking video file existence,
+    # so the circuit-breaker can gracefully skip the source even when
+    # yt-dlp exits with code 1 (anti-bot challenge) and produces no output file.
     if _is_kick(resolved.url) and "kick:vod" in str(resolved.url).lower():
         if last_error and last_error.stderr:
             stderr_last = last_error.stderr.decode(errors="replace") if isinstance(last_error.stderr, bytes) else str(last_error.stderr or "")
