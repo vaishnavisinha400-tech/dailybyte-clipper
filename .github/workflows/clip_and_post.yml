@@ -123,6 +123,8 @@ jobs:
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-3.5-flash-lite' }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           YT_COOKIES: ${{ secrets.YT_COOKIES }}
+          SKIP_BROKEN_KICK_VODS: "1"
+          DISABLE_YT_COOKIES_ON_FORMAT_FAIL: "1"
           IG_USER_ID: ${{ secrets.IG_USER_ID || '' }}
           IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN || '' }}
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
@@ -137,8 +139,14 @@ jobs:
           DUCK_GAIN: "0.35"
         run: |
           set -euo pipefail
+          # The pipeline renders the final reel to /tmp/cloud_clipper/reel_*.mp4;
+          # find the most recent video file that exists as the source
           SRC=""
-          for cand in /tmp/clip.mp4 output/clip.mp4 rendered/clip.mp4; do
+          for cand in /tmp/cloud_clipper/reel_*.mp4 /tmp/cloud_clipper/*.mp4; do
+            if [ -f "$cand" ]; then SRC="$cand"; break; fi
+          done
+          # Fallback: any mp4 in /tmp/cloud_clipper/ or /tmp/out/
+          [ -n "$SRC" ] || for cand in /tmp/cloud_clipper/*.mp4 /tmp/out/*.mp4; do
             if [ -f "$cand" ]; then SRC="$cand"; break; fi
           done
           [ -n "$SRC" ] || exit 0
