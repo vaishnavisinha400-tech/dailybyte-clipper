@@ -930,8 +930,14 @@ def download_source(
             stderr_last = last_error.stderr.decode(errors="replace") if isinstance(last_error.stderr, bytes) else str(last_error.stderr or "")
             if "NOT_FOUND" in stderr_last.upper():
                 if _SKIP_BROKEN_KICK_VODS:
+                    logger.info(
+                        "Kick VOD NOT_FOUND after all retries; circuit-breaker skipping source",
+                        _host(resolved.url),
+                    )
+                    # Skip to next candidate by raising SourceResolutionError
+                    # which the caller (main.py) will catch and move to next source
                     raise SourceResolutionError(
-                        "Kick VOD not found (source unavailable), circuit-breaker aborting pipeline"
+                        "Kick VOD not found (source unavailable), circuit-breaker skipping"
                     )
                 else:
                     logger.warning(
