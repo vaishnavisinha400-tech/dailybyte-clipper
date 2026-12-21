@@ -616,6 +616,12 @@ def _cookie_args(url: str = "") -> list[str]:
 
 # Format selectors that yt-dlp resolves for muxed mp4, best quality first.
 _MP4_OFFSETS = ("399", "136")
+# Strict ordered fallback list for format selection when a specific offset fails.
+_DOWNLOAD_FALLBACK_FORMATS = (
+    "bv*+ba/b",                    # first retry: muxed video+audio
+    "best[ext=mp4]/best",          # second retry: best MP4 only
+    "worst[ext=mp4]/worst",        # last-resort: worst MP4 only
+)
 _BLOCKED_FORMAT_RE = re.compile(
     r"requested format is not available"
     r"|no video formats found"
@@ -666,9 +672,43 @@ def _probe_streams(url: str) -> str | None:
         reason = detail[-1] if detail else "exit {}".format(proc.returncode)
         if _BLOCKED_FORMAT_RE.search(stderr.lower()):
             logger.info("No downloadable stream for source %s (%s)", _host(url), reason[:160])
-            # Retry with default MP4 offset format when probe fails
-            logger.info("Retrying source %s with default %s mp4 selector", _host(url), _MP4_OFFSETS[0])
-            return _MP4_OFFSETS[0]
+            # Try each fallback format in order when probe fails
+            for fmt in _DOWNLOAD_FALLBACK_FORMATS:
+                logger.info(
+                    "Retrying source %s with fallback format %s (attempt %d)",
+                    _host(url),
+                    fmt,
+                    _DOWNLOAD_FALLBACK_FORMATS.index(fmt) + 1,
+                )
+                # Quick simulate check for this format
+                try:
+                    check_proc = subprocess.run(
+                        [
+                            "yt-dlp",
+                            "--no-warnings",
+                            *_cookie_args(url),
+                            "--no-playlist",
+                            "--simulate",
+                            "--format", fmt,
+                            "--print",
+                            "%(format_id)s",
+                            url,
+                        ],
+                        capture_output=True,
+                        text=True,
+                    )
+                    if check_proc.returncode == 0 and check_proc.stdout.strip():
+                        logger.info(
+                            "Source %s fallback format %s is available, using it",
+                            _host(url),
+                            fmt,
+                        )
+                        return fmt
+                except Exception:
+                    continue
+            # No fallback worked; return None so caller handles it
+            logger.info("Source %s no downloadable stream after all fallbacks", _host(url))
+            return None
         raise SourceResolutionError(
             "yt-dlp could not inspect source stream ({})".format(reason[:120])
         )
@@ -676,6 +716,34 @@ def _probe_streams(url: str) -> str | None:
         (line.strip() for line in proc.stdout.splitlines() if line.strip()), "default"
     )
     logger.info("Source %s default mp4 selector: %s", _host(url), reported[:80])
+    # Try the default MP4 offset first
+    for fmt in [_MP4_OFFSETS[0]] + list(_DOWNLOAD_FALLBACK_FORMATS):
+        try:
+            check_proc = subprocess.run(
+                [
+                    "yt-dlp",
+                    "--no-warnings",
+                    *_cookie_args(url),
+                    "--no-playlist",
+                    "--simulate",
+                    "--format", fmt,
+                    "--print",
+                    "%(format_id)s",
+                    url,
+                ],
+                capture_output=True,
+                text=True,
+            )
+            if check_proc.returncode == 0 and check_proc.stdout.strip():
+                logger.info(
+                    "Source %s format %s is available, using it",
+                    _host(url),
+                    fmt,
+                )
+                return fmt
+        except Exception:
+            continue
+    # Fall back to the first MP4 offset as default
     logger.info("Source %s will retry with the %s mp4 selector", _host(url), _MP4_OFFSETS[0])
     return _MP4_OFFSETS[0]
 
@@ -696,6 +764,8 @@ def _run_download(
         "--match-filter",
         "duration <= {}".format(max_duration_seconds),
     ]
+    # If JS runtime / EJS is missing on the runner, include --remote-components ejs:github
+    cmd += ["--remote-components", "ejs:github"]
     if offset:
         cmd += ["--format-sort", "res:{}".format(max_height), "--format", offset]
     else:
@@ -722,7 +792,11 @@ def _run_download(
                 "True",  # noqa: G Chertoff - literal true string for yt-dlp filter
                 "-o", output_template, url,
             ]
-            subprocess.run(cmd2, capture_output=True, text=True)
+            try:
+                subprocess.run(cmd2, capture_output=True, text=True)
+            finally:
+                # Always clean up cookie temp file
+                _cleanup_cookie_file()
         else:
             raise
 
@@ -749,11 +823,16 @@ def download_source(
 
     video_template = str(work_dir / "{}.%(ext)s".format(vid_id))
     logger.info("Downloading source %s (%s) from %s", vid_id, title, _host(resolved.url))
+
+    # --- Probe and resolve format offset ---
     offset = _probe_streams(resolved.url)
+
+    # --- Download with retry + strict ordered fallback ---
     max_retries = 2
     retry_count = 0
     last_error: Exception | None = None
-    while retry_count < max_retries:
+
+    while retry_count <= max_retries:
         try:
             _run_download(
                 resolved.url,
@@ -766,25 +845,31 @@ def download_source(
             last_error = exc
             stderr = exc.stderr.decode(errors="replace") if isinstance(exc.stderr, bytes) else str(exc.stderr or "")
             retry_count += 1
-            if retry_count >= max_retries:
+            if retry_count > max_retries:
                 break
-            # Retry logic: if we had a format offset and got "not available", try default
+            # Retry logic: if we had a format offset and got "not available", try next fallback
             if offset and "requested format is not available" in stderr.lower():
                 logger.info(
-                    "Host %s rejected the %s mp4 selector (attempt %d); retrying with default format",
+                    "Host %s rejected the %s mp4 selector (attempt %d); cycling to next fallback",
                     _host(resolved.url),
                     offset,
                     retry_count,
                 )
-                offset = None
-                continue
-            # If no offset was available or retry exhausted, try without offset next iteration
+                # Pick the next fallback format in the strict ordered list
+                current_idx = next((i for i, f in enumerate(_DOWNLOAD_FALLBACK_FORMATS) if f == offset), -1)
+                if current_idx >= 0 and current_idx + 1 < len(_DOWNLOAD_FALLBACK_FORMATS):
+                    offset = _DOWNLOAD_FALLBACK_FORMATS[current_idx + 1]
+                    continue
+                else:
+                    offset = None
+                    continue
+            # If no offset was available or all fallbacks exhausted, try without offset next iteration
             offset = None
             continue
 
-    if retry_count >= max_retries:
+    if retry_count > max_retries:
         logger.warning(
-            "Host %s failed download after %d retries; attempting fallback format selection",
+            "Host %s failed download after %d retries; attempting format fallbacks exhausted",
             _host(resolved.url),
             max_retries,
         )
@@ -795,6 +880,27 @@ def download_source(
             max_duration_seconds=max_duration_seconds,
             offset=None,
         )
+
+    # --- Kick VOD NOT_FOUND handling ---
+    if _is_kick(resolved.url):
+        # Check if the source URL contains a Kick VOD pattern and was NOT_FOUND
+        # (yt-dlp may return this when a Kick VOD has been deleted)
+        kick_not_found = False
+        if "kick:vod" in str(resolved.url).lower() or _host(resolved.url) == "kick.com":
+            # Look for NOT_FOUND in stderr from the last error
+            if last_error and last_error.stderr:
+                stderr_last = last_error.stderr.decode(errors="replace") if isinstance(last_error.stderr, bytes) else str(last_error.stderr or "")
+                if "NOT_FOUND" in stderr_last.upper():
+                    kick_not_found = True
+                    logger.warning(
+                        "Kick VOD returned NOT_FOUND for %s; continuing to next candidate",
+                        _host(resolved.url),
+                    )
+        if kick_not_found:
+            # Re-raise or return gracefully — the caller will continue to the next candidate
+            raise SourceResolutionError(
+                "Kick VOD not found (source unavailable), continuing to next candidate"
+            )
 
     candidates = [work_dir / "{}.mp4".format(vid_id)] + sorted(work_dir.glob("{}.mp4".format(vid_id)))
     video_path = next((path for path in candidates if path.exists()), None)
