@@ -823,6 +823,29 @@ def _run_download(
             finally:
                 # Always clean up cookie temp file
                 _cleanup_cookie_file()
+        elif exc.returncode == 1 and _is_kick(url):
+            # yt-dlp exit code 1 with Kick URLs often means platform login/anti-bot challenge
+            # (e.g. "Sign in to confirm you're not a bot"). Retry without duration filter
+            # and with cookie bypass.
+            logger.warning(
+                "yt-dlp exit 1 for Kick source %s; retrying without duration filter and with cookies",
+                _host(url),
+            )
+            cmd2 = [
+                "yt-dlp",
+                "--no-warnings",
+                *_cookie_args(url),
+                "--no-playlist",
+                "--match-filter",
+                "True",
+                "--remote-components",
+                "ejs:github",
+                "-o", output_template, url,
+            ]
+            try:
+                subprocess.run(cmd2, capture_output=True, text=True)
+            finally:
+                _cleanup_cookie_file()
         else:
             raise
 
