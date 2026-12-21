@@ -831,6 +831,8 @@ def _run_download(
                 "yt-dlp exit 1 for Kick source %s; retrying without duration filter and with cookies",
                 _host(url),
             )
+            # Track the last error so callers can inspect the failure reason
+            last_error = exc
             # Try 1: without duration filter, with remote-components, default format
             cmd2 = [
                 "yt-dlp",
@@ -905,6 +907,8 @@ def _run_download(
                 subprocess.run(cmd5, capture_output=True, text=True, check=True)
             except subprocess.CalledProcessError:
                 pass
+            # All retries failed for Kick VOD; re-raise the last error so caller can handle it
+            raise last_error
         else:
             raise
 
