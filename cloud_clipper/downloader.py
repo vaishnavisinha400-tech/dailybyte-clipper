@@ -22,6 +22,10 @@ import requests
 
 logger = logging.getLogger(__name__)
 
+# Circuit-breaker env overrides for fast-fail on dead sources
+_DISABLE_YT_COOKIES_ON_FORMAT_FAIL = os.environ.get("DISABLE_YT_COOKIES_ON_FORMAT_FAIL", "0") == "1"
+_SKIP_BROKEN_KICK_VODS = os.environ.get("SKIP_BROKEN_KICK_VODS", "0") == "1"
+
 _BROWSER_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/120.0 Safari/537.36"
@@ -672,6 +676,15 @@ def _probe_streams(url: str) -> str | None:
         reason = detail[-1] if detail else "exit {}".format(proc.returncode)
         if _BLOCKED_FORMAT_RE.search(stderr.lower()):
             logger.info("No downloadable stream for source %s (%s)", _host(url), reason[:160])
+            # Fast-fail: if DISABLE_YT_COOKIES_ON_FORMAT_FAIL and we got a format-not-available
+            # error without cookies, skip further probing and return None early
+            if _DISABLE_YT_COOKIES_ON_FORMAT_FAIL and "requested format is not available" in stderr.lower() and not os.environ.get("YT_COOKIES", "").strip():
+                logger.info(
+                    "Source %s format unavailable without cookies and DISABLE_YT_COOKIES_ON_FORMAT_FAIL=1; "
+                    "fast-failing probe",
+                    _host(url),
+                )
+                return None
             # Try each fallback format in order when probe fails
             for fmt in _DOWNLOAD_FALLBACK_FORMATS:
                 logger.info(
@@ -847,6 +860,23 @@ def download_source(
             retry_count += 1
             if retry_count > max_retries:
                 break
+            # Circuit-breaker: consecutive Kick VOD NOT_FOUND errors
+            if _is_kick(resolved.url) and "kick:vod" in str(resolved.url).lower():
+                stderr_lower = stderr.lower()
+                if "not_found" in stderr_lower:
+                    if _SKIP_BROKEN_KICK_VODS:
+                        raise SourceResolutionError(
+                            "Kick VOD not found (source unavailable), circuit-breaker aborting pipeline"
+                        )
+                    else:
+                        logger.warning(
+                            "Kick VOD NOT_FOUND (attempt %d/%d); continuing to next candidate",
+                            retry_count,
+                            max_retries,
+                        )
+                        # Reset offset and continue to next candidate
+                        offset = None
+                        continue
             # Retry logic: if we had a format offset and got "not available", try next fallback
             if offset and "requested format is not available" in stderr.lower():
                 logger.info(
@@ -881,26 +911,20 @@ def download_source(
             offset=None,
         )
 
-    # --- Kick VOD NOT_FOUND handling ---
-    if _is_kick(resolved.url):
-        # Check if the source URL contains a Kick VOD pattern and was NOT_FOUND
-        # (yt-dlp may return this when a Kick VOD has been deleted)
-        kick_not_found = False
-        if "kick:vod" in str(resolved.url).lower() or _host(resolved.url) == "kick.com":
-            # Look for NOT_FOUND in stderr from the last error
-            if last_error and last_error.stderr:
-                stderr_last = last_error.stderr.decode(errors="replace") if isinstance(last_error.stderr, bytes) else str(last_error.stderr or "")
-                if "NOT_FOUND" in stderr_last.upper():
-                    kick_not_found = True
+    # --- Post-retry Kick VOD NOT_FOUND handling ---
+    if _is_kick(resolved.url) and "kick:vod" in str(resolved.url).lower():
+        if last_error and last_error.stderr:
+            stderr_last = last_error.stderr.decode(errors="replace") if isinstance(last_error.stderr, bytes) else str(last_error.stderr or "")
+            if "NOT_FOUND" in stderr_last.upper():
+                if _SKIP_BROKEN_KICK_VODS:
+                    raise SourceResolutionError(
+                        "Kick VOD not found (source unavailable), circuit-breaker aborting pipeline"
+                    )
+                else:
                     logger.warning(
-                        "Kick VOD returned NOT_FOUND for %s; continuing to next candidate",
+                        "Kick VOD returned NOT_FOUND after all retries; continuing to next candidate",
                         _host(resolved.url),
                     )
-        if kick_not_found:
-            # Re-raise or return gracefully — the caller will continue to the next candidate
-            raise SourceResolutionError(
-                "Kick VOD not found (source unavailable), continuing to next candidate"
-            )
 
     candidates = [work_dir / "{}.mp4".format(vid_id)] + sorted(work_dir.glob("{}.mp4".format(vid_id)))
     video_path = next((path for path in candidates if path.exists()), None)
