@@ -1,0 +1,6 @@
+{
+  "intense": ["assets/music/intense/intense_01.mp3", "assets/music/intense/intense_02.mp3"],
+  "classical": ["assets/music/classical/classical_01.mp3", "assets/music/classical/classical_02.mp3"],
+  "news": [],
+  "podcast": []
+}

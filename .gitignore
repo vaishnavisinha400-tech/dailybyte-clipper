@@ -11,3 +11,8 @@ tmp/
 *.mp3
 *.ass
 data/content-rewards-state.json
+secrets/
+*.cookies.txt
+raw/
+rendered/
+overlay_reels.ps1
