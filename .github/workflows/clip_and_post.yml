@@ -22,6 +22,17 @@ on:
         options:
           - "false"
           - "true"
+      clip_mode:
+        description: "Background audio mode"
+        required: false
+        default: "intense"
+        type: choice
+        options:
+          - "intense"
+          - "classical"
+          - "news"
+          - "podcast"
+          - "none"
 
 permissions:
   contents: write
@@ -118,6 +129,30 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run || 'false' }}
           GH_TOKEN: ${{ secrets.REPO_SECRETS_TOKEN }}
         run: python -m cloud_clipper.main
+
+      - name: Overlay background audio (30-40% ducked)
+        if: ${{ inputs.diagnose != 'true' && inputs.dry_run != 'true' }}
+        env:
+          CLIP_MODE: ${{ inputs.clip_mode || 'intense' }}
+          DUCK_GAIN: "0.35"
+        run: |
+          set -euo pipefail
+          SRC=""
+          for cand in /tmp/clip.mp4 output/clip.mp4 rendered/clip.mp4; do
+            if [ -f "$cand" ]; then SRC="$cand"; break; fi
+          done
+          [ -n "$SRC" ] || exit 0
+          mkdir -p /tmp/out
+          if [ "$CLIP_MODE" = "none" ]; then
+            cp "$SRC" /tmp/out/reel.mp4
+            exit 0
+          fi
+          TRACK=$(node -e 'const fs = require("fs"); const cat = JSON.parse(fs.readFileSync("cloud_clipper/assets/music/catalog.json", "utf8")); const list = cat[process.env.CLIP_MODE] || []; if (!list.length) process.exit(2); console.log(list[Math.floor(Math.random() * list.length)]);' || true)
+          if [ -z "$TRACK" ]; then
+            cp "$SRC" /tmp/out/reel.mp4
+            exit 0
+          fi
+          ffmpeg -y -i "$SRC" -i "cloud_clipper/$TRACK" -filter_complex "[1:a]aloop=loop=-1:size=2e+09,volume=${DUCK_GAIN}[bg];[bg][0:a]sidechaincompress=threshold=0.08:ratio=6:attack=20:release=250:makeup=1[ducked];[0:a][ducked]amix=inputs=2:duration=first:dropout_transition=2[aout]" -map 0:v -map "[aout]" -c:v copy -c:a aac -b:a 192k /tmp/out/reel.mp4
 
       - name: Sync Content Rewards state to secrets
         if: ${{ inputs.dry_run != 'true' && inputs.diagnose != 'true' && github.event_name != 'pull_request' && env.GH_TOKEN != '' }}
