@@ -726,6 +726,13 @@ def _probe_streams(url: str) -> str | None:
             # No fallback worked; return None so caller handles it
             logger.info("Source %s no downloadable stream after all fallbacks", _host(url))
             return None
+        # Kick VOD NOT_FOUND with circuit-breaker: skip gracefully when enabled
+        if _is_kick(url) and _SKIP_BROKEN_KICK_VODS and "not_found" in stderr.lower():
+            logger.info(
+                "Source %s Kick VOD NOT_FOUND with circuit-breaker enabled; skipping",
+                _host(url),
+            )
+            return None
         raise SourceResolutionError(
             "yt-dlp could not inspect source stream ({})".format(reason[:120])
         )
