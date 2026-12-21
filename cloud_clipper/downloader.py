@@ -1010,25 +1010,24 @@ def download_source(
     # Check for Kick VOD NOT_FOUND before checking video file existence,
     # so the circuit-breaker can gracefully skip the source even when
     # yt-dlp exits with code 1 (anti-bot challenge) and produces no output file.
-    if _is_kick(resolved.url) and "kick:vod" in str(resolved.url).lower():
-        if last_error and last_error.stderr:
-            stderr_last = last_error.stderr.decode(errors="replace") if isinstance(last_error.stderr, bytes) else str(last_error.stderr or "")
-            if "NOT_FOUND" in stderr_last.upper():
-                if _SKIP_BROKEN_KICK_VODS:
-                    logger.info(
-                        "Kick VOD NOT_FOUND after all retries; circuit-breaker skipping source",
-                        _host(resolved.url),
-                    )
-                    # Skip to next candidate by raising SourceResolutionError
-                    # which the caller (main.py) will catch and move to next source
-                    raise SourceResolutionError(
-                        "Kick VOD not found (source unavailable), circuit-breaker skipping"
-                    )
-                else:
-                    logger.warning(
-                        "Kick VOD returned NOT_FOUND after all retries; continuing to next candidate",
-                        _host(resolved.url),
-                    )
+    if _is_kick(resolved.url) and last_error and last_error.stderr:
+        stderr_last = last_error.stderr.decode(errors="replace") if isinstance(last_error.stderr, bytes) else str(last_error.stderr or "")
+        if "NOT_FOUND" in stderr_last.upper():
+            if _SKIP_BROKEN_KICK_VODS:
+                logger.info(
+                    "Kick VOD NOT_FOUND after all retries; circuit-breaker skipping source",
+                    _host(resolved.url),
+                )
+                # Skip to next candidate by raising SourceResolutionError
+                # which the caller (main.py) will catch and move to next source
+                raise SourceResolutionError(
+                    "Kick VOD not found (source unavailable), circuit-breaker skipping"
+                )
+            else:
+                logger.warning(
+                    "Kick VOD returned NOT_FOUND after all retries; continuing to next candidate",
+                    _host(resolved.url),
+                )
 
     candidates = [work_dir / "{}.mp4".format(vid_id)] + sorted(work_dir.glob("{}.mp4".format(vid_id)))
     video_path = next((path for path in candidates if path.exists()), None)
