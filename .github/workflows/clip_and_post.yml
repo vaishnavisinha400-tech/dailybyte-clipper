@@ -121,11 +121,11 @@ jobs:
           CONTENT_REWARDS_BEARER: ${{ secrets.CONTENT_REWARDS_BEARER }}
           CONTENT_REWARDS_STATE_JSON: ${{ secrets.CONTENT_REWARDS_STATE_JSON }}
           CONTENT_REWARDS_STATE_PATH: data/content-rewards-state.json
-          TARGET_CAMPAIGN_NAME: ${{ vars.TARGET_CAMPAIGN_NAME || 'TJR $100,000 Clipping Campaign' }}
-          TARGET_CAMPAIGN_ID: ${{ vars.TARGET_CAMPAIGN_ID || 'a2730f07-3202-4e24-8b92-9d7a34e29383' }}
-          FALLBACK_CAMPAIGN_TJR: ${{ vars.FALLBACK_CAMPAIGN_TJR || 'true' }}
+          TARGET_CAMPAIGN_NAME: ${{ vars.TARGET_CAMPAIGN_NAME }}
+          TARGET_CAMPAIGN_ID: ${{ vars.TARGET_CAMPAIGN_ID }}
+          FALLBACK_CAMPAIGN_TJR: ${{ vars.FALLBACK_CAMPAIGN_TJR || 'false' }}
           TARGET_CAMPAIGN_SOURCE_URLS: ${{ vars.TARGET_CAMPAIGN_SOURCE_URLS }}
-          TARGET_CAMPAIGN_RPM_USD: ${{ vars.TARGET_CAMPAIGN_RPM_USD || '0.50' }}
+          TARGET_CAMPAIGN_RPM_USD: ${{ vars.TARGET_CAMPAIGN_RPM_USD || '0' }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-3.5-flash-lite' }}
