@@ -1,4 +1,4 @@
-name: Cloud Clip & Post (@thedailybyte__)
+﻿name: Cloud Clip & Post (@thedailybyte__)
 
 on:
   schedule:
@@ -129,6 +129,8 @@ jobs:
           IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN || '' }}
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           DRY_RUN: ${{ inputs.dry_run || 'false' }}
+          GDRIVE_SOURCE_FOLDER_ID: ${{ vars.GDRIVE_SOURCE_FOLDER_ID || '1icYXt9oxk_Ms_drq_0Qxw96p0Mz0GD_X' }}
+          GDRIVE_SERVICE_ACCOUNT_JSON: ${{ secrets.GDRIVE_SERVICE_ACCOUNT_JSON }}
           GH_TOKEN: ${{ secrets.REPO_SECRETS_TOKEN }}
         run: python -m cloud_clipper.main
 
@@ -192,3 +194,4 @@ jobs:
             # Guard against exit 128 when git commit has no msg or is empty; continue to push
             git push || true
           fi
+
