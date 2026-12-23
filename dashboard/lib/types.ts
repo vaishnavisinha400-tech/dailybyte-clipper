@@ -2,10 +2,21 @@
  * Type definitions for the DailyByte Clipper Dashboard.
  *
  * All data structures mirror those in ../data/ and localStorage keys.
- * Zero Content Rewards API connectivity - manual bridge only.
+ * Zero hardcoded campaign defaults.
  */
 
-// Campaign types
+export type CampaignStatus = "active" | "paused" | "removed";
+export type VideoSourceMode = "yt_url" | "drive_folder";
+export type DayOfWeek = "Mon" | "Tue" | "Wed" | "Thu" | "Fri" | "Sat" | "Sun";
+export type EditorialMode = "explore" | "exploit";
+
+export interface CampaignMetrics {
+  views: number | null;
+  shares: number | null;
+  saves: number | null;
+  avg_watch_sec: number | null;
+}
+
 export interface CampaignRule {
   max_duration_sec: number;
   aspect_ratio: string;
@@ -17,37 +28,64 @@ export interface CampaignRule {
 }
 
 export interface ScheduleConfig {
-  enabled: boolean;
-  // Basic scheduling
-  cron: string;
-  timezone: string;
-  // How many clips to produce per day
-  clips_per_day: number;
-  // How many clips per run (batch size)
-  clips_per_run: number;
-  // Advanced scheduling
-  // Select which active campaign to schedule (empty = this campaign itself)
-  target_campaign_id?: string;
-  // Day-of-week selection (0=Sunday, 1=Monday, ..., 6=Saturday)
-  days_of_week: number[];
-  // Time slots for posting (hours in 24h format, count = clips_per_day)
-  time_slots: number[];
-  // Termination date (optional, ISO string; when set, scheduling stops after this date)
-  termination_date?: string;
-  // If true, schedule repeats indefinitely; if false, stops after termination_date
-  recurring: boolean;
-  // Total campaign duration in days (optional)
+  total_clips: number;
+  days: DayOfWeek[];
+  uploads_per_day: number;
+  time_slots: string[]; // HH:MM in 24h format, length === uploads_per_day
+  timezone: string; // e.g. "IST", "UTC"
+  utc_crons?: string[]; // GitHub Actions UTC cron expressions
+  // Legacy compatibility fields for existing scripts/workflows
+  enabled?: boolean;
+  cron?: string;
+  days_of_week?: number[];
+  clips_per_day?: number;
+  clips_per_run?: number;
+  recurring?: boolean;
   campaign_duration_days?: number;
+  target_campaign_id?: string;
+  termination_date?: string;
 }
 
 export interface Campaign {
   id: string;
   name: string;
-  status: "active" | "paused" | "closed";
-  pinned: boolean;
-  rules: CampaignRule;
+  drive_urls: string[];
+  brief_url?: string;
+  yt_channel_url?: string;
+  video_source_mode: VideoSourceMode;
+  yt_video_urls: string[];
+  drive_folder_added?: boolean;
   schedule: ScheduleConfig;
-  sources: string[];
+  status: CampaignStatus;
+  // Optional editorial fields compatible with data/state.json
+  format?: string;
+  hook_score?: number;
+  mode?: EditorialMode;
+  metrics?: CampaignMetrics;
+  // Legacy compatibility fields
+  pinned?: boolean;
+  rules?: CampaignRule;
+  sources?: string[];
+}
+
+export interface PostedClipState {
+  date: string;
+  timestamp: string;
+  source_id: string;
+  campaign_id: string;
+  campaign_title?: string;
+  reel_permalink: string;
+  submitted: boolean;
+  format?: string;
+  hook_score?: number;
+  mode?: EditorialMode;
+  metrics?: CampaignMetrics;
+}
+
+export interface PipelineState {
+  processed_sources: string[];
+  posted_clips: PostedClipState[];
+  daily_post_counts: Record<string, number>;
 }
 
 // Published queue types
@@ -61,36 +99,15 @@ export interface PublishedClip {
   notes: string;
 }
 
-// UI State types
-export interface DashboardState {
-  campaigns: Campaign[];
-  publishedQueue: PublishedClip[];
-  filters: {
-    campaignFilter: string | null;
-    submittedFilter: "all" | "pending" | "submitted";
-  };
-}
-
-// Action types for localStorage persistence
-export type CampaignAction =
-  | { type: "set_campaigns"; payload: Campaign[] }
-  | { type: "update_campaign"; payload: { id: string; updates: Partial<Campaign> } }
-  | { type: "toggle_submitted"; payload: { reel_url: string; submitted: boolean } };
-
-export type QueueAction =
-  | { type: "set_queue"; payload: PublishedClip[] }
-  | { type: "update_clip"; payload: { reel_url: string; updates: Partial<PublishedClip> } };
-
 // localStorage keys
 export const LOCAL_STORAGE_KEYS = {
-  CAMPAGNS: "dailybyte-campaigns",
+  CAMPAIGNS: "dailybyte-campaigns",
   PUBLISHED_QUEUE: "dailybyte-published-queue",
 } as const;
 
-// API routes for Vercel deployment
+// API routes
 export const API_ROUTES = {
   CAMPAIGNS: "/api/campaigns",
+  STATE: "/api/state",
   PUBLISHED_QUEUE: "/api/published-queue",
-  EXPORT_CAMPAIGNS: "/api/export/campaigns",
-  EXPORT_QUEUE: "/api/export/published-queue",
 } as const;

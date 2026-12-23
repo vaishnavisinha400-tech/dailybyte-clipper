@@ -1,146 +1,147 @@
 /**
- * Data service for reading/writing campaign and queue state.
+ * Data service for reading/writing campaign, pipeline state, and queue state.
  *
- * Reads from ../data/ relative to the project root.
- * Persists to localStorage in browser, and provides JSON export for Vercel deployments.
+ * Uses Next.js API routes (/api/campaigns, /api/state) backed by ../data/
+ * with localStorage persistence fallback for stateless environments.
+ * Zero hardcoded campaign defaults.
  */
-import { Campaign } from "./types";
+import {
+  API_ROUTES,
+  LOCAL_STORAGE_KEYS,
+  type Campaign,
+  type PipelineState,
+  type PublishedClip,
+} from "./types";
+import { normalizeCampaign } from "./schedule-utils";
 
-const PROJECT_ROOT = "/d/clip";
-
-// Campaign data operations
 export async function fetchCampaigns(): Promise<Campaign[]> {
   try {
-    // Try to read from local state first
-    const response = await fetch(`${PROJECT_ROOT}/data/campaigns.json`);
-    if (!response.ok) throw new Error("Failed to fetch campaigns");
-    const data = await response.json();
-    return data.campaigns || data || [];
+    const response = await fetch(API_ROUTES.CAMPAIGNS, { cache: "no-store" });
+    if (response.ok) {
+      const data = await response.json();
+      const rawList = Array.isArray(data.campaigns)
+        ? data.campaigns
+        : Array.isArray(data)
+          ? data
+          : [];
+      const normalized = rawList.map((item: Record<string, unknown>) =>
+        normalizeCampaign(item)
+      );
+      if (typeof window !== "undefined") {
+        localStorage.setItem(
+          LOCAL_STORAGE_KEYS.CAMPAIGNS,
+          JSON.stringify(normalized)
+        );
+      }
+      return normalized;
+    }
   } catch (error) {
-    console.error("Failed to fetch campaigns:", error);
-    // Return default state
-    return [
-      {
-        id: "a2730f07-3202-4e24-8b92-9d7a34e29383",
-        name: "TJR $100,000 Clipping Campaign",
-        status: "closed",
-        pinned: false,
-        rules: {
-          max_duration_sec: 60,
-          aspect_ratio: "9:16",
-          banned_words: [],
-          notes: "Campaign closed — blocked from rendering and posting.",
-        },
-        schedule: {
-          enabled: false,
-          cron: "0 10 * * *",
-          timezone: "Asia/Kolkata",
-          max_clips_per_run: 1,
-        },
-        sources: [],
-      },
-    ];
+    console.error("Failed to fetch campaigns from API:", error);
   }
-}
 
-export async function saveCampaigns(campaigns: Campaign[]): Promise<void> {
-  try {
-    // Write to local project state
-    const payload = { campaigns };
-    await fetch(`${PROJECT_ROOT}/data/campaigns.json`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-  } catch (error) {
-    console.error("Failed to save campaigns:", error);
-    // Fallback to localStorage
-    if (typeof window !== "undefined") {
-      localStorage.setItem("dailybyte-campaigns", JSON.stringify(campaigns));
+  if (typeof window !== "undefined") {
+    const stored = localStorage.getItem(LOCAL_STORAGE_KEYS.CAMPAIGNS);
+    if (stored) {
+      try {
+        const parsed = JSON.parse(stored);
+        if (Array.isArray(parsed)) {
+          return parsed.map((item: Record<string, unknown>) =>
+            normalizeCampaign(item)
+          );
+        }
+      } catch (e) {
+        console.error("Failed to parse stored campaigns:", e);
+      }
     }
   }
+
+  return [];
 }
 
-// Published queue data operations
-export interface PublishedClip {
-  reel_url: string;
-  campaign_id: string;
-  campaign_name: string;
-  posted_at: string;
-  submitted: boolean;
-  submitted_at: string | null;
-  notes: string;
+export async function saveCampaigns(
+  campaigns: Campaign[]
+): Promise<{ persistedToFile: boolean }> {
+  if (typeof window !== "undefined") {
+    localStorage.setItem(
+      LOCAL_STORAGE_KEYS.CAMPAIGNS,
+      JSON.stringify(campaigns)
+    );
+  }
+
+  try {
+    const response = await fetch(API_ROUTES.CAMPAIGNS, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ campaigns }),
+    });
+    return { persistedToFile: response.ok };
+  } catch (error) {
+    console.error("Failed to save campaigns to API:", error);
+    return { persistedToFile: false };
+  }
+}
+
+export async function fetchPipelineState(): Promise<PipelineState> {
+  try {
+    const response = await fetch(API_ROUTES.STATE, { cache: "no-store" });
+    if (response.ok) {
+      const data = await response.json();
+      return {
+        processed_sources: Array.isArray(data.processed_sources)
+          ? data.processed_sources
+          : [],
+        posted_clips: Array.isArray(data.posted_clips)
+          ? data.posted_clips
+          : [],
+        daily_post_counts:
+          data.daily_post_counts && typeof data.daily_post_counts === "object"
+            ? data.daily_post_counts
+            : {},
+      };
+    }
+  } catch (error) {
+    console.error("Failed to fetch pipeline state:", error);
+  }
+
+  return {
+    processed_sources: [],
+    posted_clips: [],
+    daily_post_counts: {},
+  };
 }
 
 export async function fetchPublishedQueue(): Promise<PublishedClip[]> {
-  try {
-    const response = await fetch(`${PROJECT_ROOT}/data/published_queue.json`);
-    if (!response.ok) throw new Error("Failed to fetch published queue");
-    const data = await response.json();
-    return data || [];
-  } catch (error) {
-    console.error("Failed to fetch published queue:", error);
-    return [];
+  if (typeof window !== "undefined") {
+    const stored = localStorage.getItem(LOCAL_STORAGE_KEYS.PUBLISHED_QUEUE);
+    if (stored) {
+      try {
+        const parsed = JSON.parse(stored);
+        if (Array.isArray(parsed)) return parsed;
+      } catch (e) {
+        console.error("Failed to parse stored published queue:", e);
+      }
+    }
   }
+  return [];
 }
 
 export async function savePublishedQueue(queue: PublishedClip[]): Promise<void> {
-  try {
-    await fetch(`${PROJECT_ROOT}/data/published_queue.json`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(queue),
-    });
-  } catch (error) {
-    console.error("Failed to save published queue:", error);
-    // Fallback to localStorage
-    if (typeof window !== "undefined") {
-      localStorage.setItem("dailybyte-published-queue", JSON.stringify(queue));
-    }
+  if (typeof window !== "undefined") {
+    localStorage.setItem(
+      LOCAL_STORAGE_KEYS.PUBLISHED_QUEUE,
+      JSON.stringify(queue)
+    );
   }
-}
-
-// LocalStorage sync for stateless Vercel deployments
-export function syncFromLocalStorage(): void {
-  if (typeof window === "undefined") return;
-
-  const storedCampaigns = localStorage.getItem("dailybyte-campaigns");
-  if (storedCampaigns) {
-    try {
-      // Merge: project state takes precedence, but localStorage provides backup
-      JSON.parse(storedCampaigns);
-      // We'll handle merge on read in fetchCampaigns
-    } catch (e) {
-      console.error("Failed to parse stored campaigns:", e);
-    }
-  }
-
-  const storedQueue = localStorage.getItem("dailybyte-published-queue");
-  if (storedQueue) {
-    try {
-      JSON.parse(storedQueue);
-      // Queue will be merged on read
-    } catch (e) {
-      console.error("Failed to parse stored queue:", e);
-    }
-  }
-}
-
-// JSON export for Vercel (stateless persistence)
-export function exportCampaignsJson(): string {
-  // In production, this would be handled by the API route
-  // For now, return the campaigns structure
-  return JSON.stringify({
-    generated: new Date().toISOString(),
-    version: "1.0.0",
-    campaigns: [],
-  });
 }
 
 export function exportPublishedQueueJson(queue: PublishedClip[]): string {
-  return JSON.stringify({
-    generated: new Date().toISOString(),
-    version: "1.0.0",
-    queue,
-  });
+  return JSON.stringify(
+    {
+      generated: new Date().toISOString(),
+      version: "1.0.0",
+      queue,
+    },
+    null,
+    2
+  );
 }
