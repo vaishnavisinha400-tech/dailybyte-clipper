@@ -77,18 +77,18 @@ jobs:
         with:
           node-version: "20"
 
-$1- name: Cache Playwright browsers
-$1  id: playwright-cache
-$1  if: inputs.diagnose == 'true'
-$1  uses: actions/cache@v4
-$1  with:
-$1    path: ~/.cache/ms-playwright
-$1    key: playwright-${{ runner.os }}-${{ hashFiles('requirements-cloud.txt', 'requirements.txt') }}
-$1
-$1- name: Install Playwright browsers
-$1  if: inputs.diagnose == 'true' && steps.playwright-cache.outputs.cache-hit != 'true'
-$1  timeout-minutes: 5
-$1  run: playwright install --with-deps chromium
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        if: inputs.diagnose == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('requirements-cloud.txt', 'requirements.txt') }}
+
+      - name: Install Playwright browsers
+        if: inputs.diagnose == 'true' && steps.playwright-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 5
+        run: playwright install --with-deps chromium
 
       - name: Diagnose yt-dlp player clients (diagnose only)
         if: ${{ inputs.diagnose == 'true' }}
