@@ -43,6 +43,12 @@ from cloud_clipper.downloader import (
     resolve_source_videos,
     source_adapter,
 )
+from cloud_clipper.gdrive_source import (
+    DriveVideoItem,
+    build_drive_service,
+    download_drive_video,
+    list_drive_videos_recursive,
+)
 from cloud_clipper.instagram_publisher import InstagramPublisher
 from cloud_clipper.notifier import DiscordNotifier
 from cloud_clipper.state import PipelineState
@@ -108,6 +114,32 @@ def _submit_with_retry(cr_client: ContentRewardsClient, campaign_id: str, reel_u
                 time.sleep(backoff_seconds)
                 continue
             raise
+
+
+def _try_resolve_gdrive_candidates(folder_id: str) -> tuple[list[tuple[str, ResolvedSource]], dict[str, tuple[object, DriveVideoItem]]]:
+    """Discover Drive videos recursively (including shortcuts); returns empty on failure."""
+    if not folder_id.strip() or not os.environ.get("GDRIVE_SERVICE_ACCOUNT_JSON", "").strip():
+        return [], {}
+    try:
+        service = build_drive_service()
+        items = list_drive_videos_recursive(service, folder_id.strip())
+    except Exception as exc:  # noqa: BLE001 - fall back cleanly to yt-dlp/campaign sources
+        logger.warning("Google Drive discovery failed (%s); falling back to campaign sources", type(exc).__name__)
+        return [], {}
+    pool: list[tuple[str, ResolvedSource]] = []
+    by_id: dict[str, tuple[object, DriveVideoItem]] = {}
+    for item in items:
+        gdrive_url = f"https://drive.google.com/file/d/{item.file_id}/view"
+        resolved = ResolvedSource(
+            video_id=item.file_id,
+            title=item.path_trail or item.name,
+            url=gdrive_url,
+            duration_seconds=None,
+        )
+        pool.append((gdrive_url, resolved))
+        by_id[item.file_id] = (service, item)
+    logger.info("Discovered %d Google Drive video candidate(s) from folder %s", len(pool), folder_id.strip())
+    return pool, by_id
 
 
 def _source_resolution_error_label(exc: Exception) -> str:
@@ -300,8 +332,11 @@ def run_pipeline(config: Config) -> int:
     )
     selected_source_url = None
     selected_resolved: ResolvedSource | None = None
-    candidate_pool: list[tuple[str, ResolvedSource]] = []
-    for src_url in selected_campaign.source_urls:
+    gdrive_folder_id = os.environ.get("GDRIVE_SOURCE_FOLDER_ID", "").strip()
+    candidate_pool, gdrive_items_by_id = _try_resolve_gdrive_candidates(gdrive_folder_id)
+    if candidate_pool:
+        selected_source_url, selected_resolved = candidate_pool[0]
+    for src_url in ( [] if candidate_pool else selected_campaign.source_urls ):
         try:
             candidates = resolve_source_videos(
                 src_url,
@@ -384,12 +419,16 @@ def run_pipeline(config: Config) -> int:
         pending_source_url, candidate = pending.pop(0)
         downloaded_source_url = pending_source_url
         try:
-            downloaded = download_source(
-                pending_source_url,
-                work_dir,
-                max_duration_seconds=config.max_source_duration_seconds,
-                resolved=candidate,
-            )
+            if candidate.video_id in gdrive_items_by_id:
+                gdrive_service, gdrive_item = gdrive_items_by_id[candidate.video_id]
+                downloaded = download_drive_video(gdrive_service, gdrive_item, work_dir)
+            else:
+                downloaded = download_source(
+                    pending_source_url,
+                    work_dir,
+                    max_duration_seconds=config.max_source_duration_seconds,
+                    resolved=candidate,
+                )
         except Exception as exc:
             warn_youtube_auth(pending_source_url, exc)
             if not pending:
