@@ -42,56 +42,99 @@ def _parse_whisper_words(resp: Any) -> list[WordTiming]:
     return parsed
 
 
-def _translate_words_to_english(words: list[WordTiming], groq_api_key: str) -> list[WordTiming]:
+def _translate_words_to_english(
+    words: list[WordTiming],
+    groq_api_key: str = "",
+    gemini_api_key: str = "",
+    gemini_model: str = "gemini-3.5-flash-lite",
+) -> list[WordTiming]:
     """Translate non-English word timings to English while preserving timestamps."""
-    if not words or not groq_api_key:
+    import json
+    import os
+
+    if not words:
         return words
     detected_text = " ".join(w.word for w in words if w.word).strip()
     if not detected_text:
         return words
-    # Quick ASCII check: skip extra LLM call if already plain English-looking text
-    non_ascii = sum(1 for ch in detected_text if ord(ch) > 127)
-    if non_ascii == 0:
+    if sum(1 for ch in detected_text if ord(ch) > 127) == 0:
         return words
-    try:
-        from groq import Groq
-        import json
 
-        client = Groq(api_key=groq_api_key)
-        batch_size = 80
-        translated_words: list[WordTiming] = []
-        for i in range(0, len(words), batch_size):
-            batch = words[i : i + batch_size]
-            payload = [w.word for w in batch]
-            completion = client.chat.completions.create(
-                model="llama-3.3-70b-versatile",
-                messages=[
-                    {
-                        "role": "system",
-                        "content": (
-                            "Translate each word/token in the JSON array to natural English for video captions. "
-                            "Return ONLY a JSON array of strings of the exact same length."
-                        ),
-                    },
-                    {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
-                ],
-                temperature=0.1,
-            )
-            raw = (completion.choices[0].message.content or "").strip()
-            if raw.startswith("```"):
-                raw = raw.strip("`").removeprefix("json").strip()
+    gemini_key = gemini_api_key or os.getenv("GEMINI_API_KEY", "")
+    groq_key = groq_api_key or os.getenv("GROQ_API_KEY", "")
+
+    system_prompt = (
+        "Translate each word/token in the JSON array to natural English for video captions. "
+        "Return ONLY a JSON array of strings of the exact same length."
+    )
+
+    def _translate_batch(batch: list[WordTiming]) -> list[WordTiming]:
+        payload = [w.word for w in batch]
+        raw = ""
+
+        if gemini_key:
+            try:
+                from google import genai
+
+                client = genai.Client(api_key=gemini_key)
+                for model_name in [gemini_model, *GEMINI_MODEL_FALLBACKS]:
+                    try:
+                        resp = client.models.generate_content(
+                            model=model_name,
+                            contents=f"{system_prompt}\n\n{json.dumps(payload, ensure_ascii=False)}",
+                        )
+                        raw = (getattr(resp, "text", None) or "").strip()
+                        if raw:
+                            break
+                    except Exception:
+                        continue
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Gemini word translation failed (%s)", type(exc).__name__)
+
+        if not raw and groq_key:
+            try:
+                from groq import Groq
+
+                client = Groq(api_key=groq_key)
+                for model_name in ("llama-3.3-70b-versatile", "llama-3.1-8b-instant"):
+                    try:
+                        completion = client.chat.completions.create(
+                            model=model_name,
+                            messages=[
+                                {"role": "system", "content": system_prompt},
+                                {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
+                            ],
+                            temperature=0.1,
+                        )
+                        raw = (completion.choices[0].message.content or "").strip()
+                        if raw:
+                            break
+                    except Exception:
+                        continue
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Groq word translation failed (%s)", type(exc).__name__)
+
+        if not raw:
+            return batch
+
+        if raw.startswith("```"):
+            raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.IGNORECASE).strip()
+        try:
             en_tokens = json.loads(raw)
             if isinstance(en_tokens, list) and len(en_tokens) == len(batch):
-                for orig, tok in zip(batch, en_tokens):
-                    translated_words.append(
-                        WordTiming(word=str(tok).strip() or orig.word, start=orig.start, end=orig.end)
-                    )
-            else:
-                translated_words.extend(batch)
-        return translated_words
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("English word translation fallback skipped (%s)", type(exc).__name__)
-        return words
+                return [
+                    WordTiming(word=str(tok).strip() or orig.word, start=orig.start, end=orig.end)
+                    for orig, tok in zip(batch, en_tokens)
+                ]
+        except Exception:  # noqa: BLE001
+            pass
+        return batch
+
+    translated: list[WordTiming] = []
+    batch_size = 80
+    for i in range(0, len(words), batch_size):
+        translated.extend(_translate_batch(words[i : i + batch_size]))
+    return translated
 
 
 def _groq_transcribe_file(client: Any, path: Path) -> list[WordTiming]:
@@ -175,7 +218,6 @@ def transcribe_with_groq(audio_path: Path, groq_api_key: str) -> list[WordTiming
     duration = _audio_duration_seconds(audio_path)
     if duration is None or duration <= _MAX_TRANSCRIBE_SECONDS:
         words = _groq_transcribe_file(client, audio_path)
-        words = _translate_words_to_english(words, groq_api_key)
         logger.info("Transcription complete: %d timed words", len(words))
         return words
 
@@ -225,7 +267,6 @@ def transcribe_with_groq(audio_path: Path, groq_api_key: str) -> list[WordTiming
                 len(chunk_words),
                 start,
             )
-    words = _translate_words_to_english(words, groq_api_key)
     logger.info("Transcription complete: %d timed words", len(words))
     return words
 
@@ -456,6 +497,12 @@ def select_viral_clip(
         end_sec,
         len(clip_words),
         hook_title,
+    )
+    clip_words = _translate_words_to_english(
+        clip_words,
+        groq_api_key=groq_api_key,
+        gemini_api_key=gemini_api_key,
+        gemini_model=gemini_model,
     )
     return ClipPlan(
         start_sec=start_sec,
