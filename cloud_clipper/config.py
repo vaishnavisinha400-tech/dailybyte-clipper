@@ -73,13 +73,13 @@ class Config:
     # Pin processing to the joined TJR campaign; these non-secret values are
     # overridable in deployment environments without changing older settings.
     target_campaign_name: str = os.getenv(
-        "TARGET_CAMPAIGN_NAME", "TJR $100,000 Clipping Campaign"
+        "TARGET_CAMPAIGN_NAME", ""
     ).strip()
     target_campaign_id: str = os.getenv(
-        "TARGET_CAMPAIGN_ID", "a2730f07-3202-4e24-8b92-9d7a34e29383"
+        "TARGET_CAMPAIGN_ID", ""
     ).strip()
     fallback_campaign_tjr: bool = os.getenv(
-        "FALLBACK_CAMPAIGN_TJR", "true"
+        "FALLBACK_CAMPAIGN_TJR", "false"
     ).strip().lower() in ("1", "true", "yes")
     target_campaign_source_urls: list[str] = field(
         default_factory=lambda: _split_list(

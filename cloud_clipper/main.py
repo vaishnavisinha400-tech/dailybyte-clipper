@@ -222,6 +222,16 @@ def _make_youtube_auth_warn_handler(notifier: DiscordNotifier, config: Config):
     return handle
 
 
+
+def _format_alert_campaign_label(campaign, campaign_source: str) -> str:
+    title = (getattr(campaign, "title", "") or "").strip()
+    cid = (getattr(campaign, "id", "") or "").strip()
+    src = (campaign_source or "").strip().lower()
+    if src in ("fallback", "pinned_fallback", "unverified"):
+        suffix = f" ({cid})" if cid else ""
+        return f"Unverified / Fallback{suffix}"
+    return title or cid or "Unassigned Campaign"
+
 def run_pipeline(config: Config) -> int:
     notifier = DiscordNotifier(config.discord_webhook_url)
     warn_youtube_auth = _make_youtube_auth_warn_handler(notifier, config)
@@ -307,7 +317,7 @@ def run_pipeline(config: Config) -> int:
     )
     if not selected_campaign:
         msg = (
-            f"Pinned campaign '{config.target_campaign_name}' is unavailable, ineligible, "
+            f"Target campaign '{config.target_campaign_name or config.target_campaign_id or 'default'}' is unavailable, ineligible, "
             "or has no budget; skipping post."
         )
         logger.info(msg)
@@ -317,7 +327,7 @@ def run_pipeline(config: Config) -> int:
     # Guard: skip closed/ended/inactive campaigns
     if selected_campaign.status != "active":
         msg = (
-            f"Campaign '{selected_campaign.title}' (id={selected_campaign.id}) is "
+            f"Campaign '{_format_alert_campaign_label(selected_campaign, campaign_source)}' (id={selected_campaign.id}) is "
             f"not active (status={selected_campaign.status}); skipping render/publish/submit."
         )
         logger.info(msg)
@@ -372,7 +382,7 @@ def run_pipeline(config: Config) -> int:
                 selected_source_url = src_url
 
     if not selected_resolved or not selected_source_url:
-        msg = f"No unprocessed source video could be resolved for pinned campaign '{selected_campaign.title}'."
+        msg = f"No unprocessed source video could be resolved for pinned campaign '{_format_alert_campaign_label(selected_campaign, campaign_source)}'."
         logger.info(msg)
         notifier.notify_warning("No New Source Videos", msg)
         return 0
@@ -507,7 +517,7 @@ def run_pipeline(config: Config) -> int:
         if config.discord_webhook_url:
             notifier.notify_warning(
                 "Reel Verification Failed",
-                f"Reel published at {reel_permalink} for campaign '{selected_campaign.title}', but verification failed. "
+                f"Reel published at {reel_permalink} for campaign '{_format_alert_campaign_label(selected_campaign, campaign_source)}', but verification failed. "
                 f"Will attempt submission anyway.",
             )
 
@@ -530,7 +540,7 @@ def run_pipeline(config: Config) -> int:
             if config.discord_webhook_url:
                 notifier.notify_error(
                     "Content Rewards Submission Failed",
-                    f"Reel published at {reel_permalink} for campaign '{selected_campaign.title}'. Auto-submit failed: {retry_exc}. "
+                    f"Reel published at {reel_permalink} for campaign '{_format_alert_campaign_label(selected_campaign, campaign_source)}'. Auto-submit failed: {retry_exc}. "
                     f"Please manually submit within 30 minutes at the Content Rewards dashboard.",
                 )
     except Exception as exc:
@@ -539,7 +549,7 @@ def run_pipeline(config: Config) -> int:
         if config.discord_webhook_url:
             notifier.notify_error(
                 "Content Rewards Submission Failed",
-                f"Reel published at {reel_permalink} for campaign '{selected_campaign.title}'. "
+                f"Reel published at {reel_permalink} for campaign '{_format_alert_campaign_label(selected_campaign, campaign_source)}'. "
                 f"Auto-submit raised unexpected error: {exc}. Please manually submit within 30 minutes.",
             )
 
