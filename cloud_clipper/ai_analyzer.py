@@ -28,14 +28,93 @@ class ClipPlan:
     words: list[WordTiming]
 
 
+def _parse_whisper_words(resp: Any) -> list[WordTiming]:
+    raw_words = getattr(resp, "words", None)
+    if raw_words is None and isinstance(resp, dict):
+        raw_words = resp.get("words")
+    parsed: list[WordTiming] = []
+    for item in raw_words or []:
+        word = item.get("word") if isinstance(item, dict) else getattr(item, "word", None)
+        start = item.get("start") if isinstance(item, dict) else getattr(item, "start", None)
+        end = item.get("end") if isinstance(item, dict) else getattr(item, "end", None)
+        if word and start is not None and end is not None:
+            parsed.append(WordTiming(word=str(word).strip(), start=float(start), end=float(end)))
+    return parsed
+
+
+def _translate_words_to_english(words: list[WordTiming], groq_api_key: str) -> list[WordTiming]:
+    """Translate non-English word timings to English while preserving timestamps."""
+    if not words or not groq_api_key:
+        return words
+    detected_text = " ".join(w.word for w in words if w.word).strip()
+    if not detected_text:
+        return words
+    # Quick ASCII check: skip extra LLM call if already plain English-looking text
+    non_ascii = sum(1 for ch in detected_text if ord(ch) > 127)
+    if non_ascii == 0:
+        return words
+    try:
+        from groq import Groq
+        import json
+
+        client = Groq(api_key=groq_api_key)
+        batch_size = 80
+        translated_words: list[WordTiming] = []
+        for i in range(0, len(words), batch_size):
+            batch = words[i : i + batch_size]
+            payload = [w.word for w in batch]
+            completion = client.chat.completions.create(
+                model="llama-3.3-70b-versatile",
+                messages=[
+                    {
+                        "role": "system",
+                        "content": (
+                            "Translate each word/token in the JSON array to natural English for video captions. "
+                            "Return ONLY a JSON array of strings of the exact same length."
+                        ),
+                    },
+                    {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
+                ],
+                temperature=0.1,
+            )
+            raw = (completion.choices[0].message.content or "").strip()
+            if raw.startswith("```"):
+                raw = raw.strip("`").removeprefix("json").strip()
+            en_tokens = json.loads(raw)
+            if isinstance(en_tokens, list) and len(en_tokens) == len(batch):
+                for orig, tok in zip(batch, en_tokens):
+                    translated_words.append(
+                        WordTiming(word=str(tok).strip() or orig.word, start=orig.start, end=orig.end)
+                    )
+            else:
+                translated_words.extend(batch)
+        return translated_words
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("English word translation fallback skipped (%s)", type(exc).__name__)
+        return words
+
+
 def _groq_transcribe_file(client: Any, path: Path) -> list[WordTiming]:
     with path.open("rb") as f:
-        resp = client.audio.transcriptions.create(
-            file=(path.name, f.read()),
+        payload = f.read()
+    try:
+        resp = client.audio.translations.create(
+            file=(path.name, payload),
             model="whisper-large-v3-turbo",
             response_format="verbose_json",
-            timestamp_granularities=["word"],
         )
+        words = _parse_whisper_words(resp)
+        if words:
+            return words
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Groq audio translation unavailable (%s); falling back to transcription", type(exc).__name__)
+
+    resp = client.audio.transcriptions.create(
+        file=(path.name, payload),
+        model="whisper-large-v3-turbo",
+        response_format="verbose_json",
+        timestamp_granularities=["word"],
+    )
     words: list[WordTiming] = []
     raw_words = getattr(resp, "words", None) or []
     for item in raw_words:
@@ -96,6 +175,7 @@ def transcribe_with_groq(audio_path: Path, groq_api_key: str) -> list[WordTiming
     duration = _audio_duration_seconds(audio_path)
     if duration is None or duration <= _MAX_TRANSCRIBE_SECONDS:
         words = _groq_transcribe_file(client, audio_path)
+        words = _translate_words_to_english(words, groq_api_key)
         logger.info("Transcription complete: %d timed words", len(words))
         return words
 
@@ -145,6 +225,7 @@ def transcribe_with_groq(audio_path: Path, groq_api_key: str) -> list[WordTiming
                 len(chunk_words),
                 start,
             )
+    words = _translate_words_to_english(words, groq_api_key)
     logger.info("Transcription complete: %d timed words", len(words))
     return words
 
