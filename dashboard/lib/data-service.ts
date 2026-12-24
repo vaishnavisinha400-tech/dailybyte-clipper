@@ -35,6 +35,11 @@ export async function fetchCampaigns(): Promise<Campaign[]> {
       }
       return normalized;
     }
+    const errBody = await response.text().catch(() => "");
+    console.error(
+      `Failed to fetch campaigns from API (${response.status}):`,
+      errBody
+    );
   } catch (error) {
     console.error("Failed to fetch campaigns from API:", error);
   }
@@ -61,6 +66,28 @@ export async function fetchCampaigns(): Promise<Campaign[]> {
 export async function saveCampaigns(
   campaigns: Campaign[]
 ): Promise<{ persistedToFile: boolean }> {
+  const response = await fetch(API_ROUTES.CAMPAIGNS, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ campaigns }),
+    cache: "no-store",
+  });
+
+  if (!response.ok) {
+    let errorMessage = `Failed to save campaigns (HTTP ${response.status})`;
+    try {
+      const errData = (await response.json()) as {
+        error?: string;
+        message?: string;
+      };
+      if (errData?.error) errorMessage = errData.error;
+      else if (errData?.message) errorMessage = errData.message;
+    } catch {
+      // Ignore JSON parse error on error response
+    }
+    throw new Error(errorMessage);
+  }
+
   if (typeof window !== "undefined") {
     localStorage.setItem(
       LOCAL_STORAGE_KEYS.CAMPAIGNS,
@@ -68,17 +95,7 @@ export async function saveCampaigns(
     );
   }
 
-  try {
-    const response = await fetch(API_ROUTES.CAMPAIGNS, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ campaigns }),
-    });
-    return { persistedToFile: response.ok };
-  } catch (error) {
-    console.error("Failed to save campaigns to API:", error);
-    return { persistedToFile: false };
-  }
+  return { persistedToFile: true };
 }
 
 export async function fetchPipelineState(): Promise<PipelineState> {
