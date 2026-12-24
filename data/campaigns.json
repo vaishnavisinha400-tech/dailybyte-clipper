@@ -1,61 +1,7 @@
 {
-  "generated": "2026-12-24T16:32:31.969Z",
+  "generated": "2026-12-24T16:32:42.793Z",
   "version": "1.0.0",
   "campaigns": [
-    {
-      "id": "reach-clipping-read-mono",
-      "name": "Reach Clipping - Read Wordmark Campaign",
-      "drive_urls": [
-        "https://drive.google.com/drive/folders/1gudeGGl4yWgwFeVHKgvUez9zFD_AZS6M"
-      ],
-      "brief_url": "https://reachclipping.whop.site/brief/lw7ngf0aumSoNJTJBzirnBeo",
-      "video_source_mode": "yt_url",
-      "yt_video_urls": [
-        "https://www.youtube.com/watch?v=rgpwrIfDPSc"
-      ],
-      "drive_folder_added": false,
-      "schedule": {
-        "total_clips": 90,
-        "days": [
-          "Mon",
-          "Tue",
-          "Wed"
-        ],
-        "uploads_per_day": 1,
-        "time_slots": [
-          "18:00"
-        ],
-        "timezone": "IST",
-        "utc_crons": [
-          "30 12 * * 1,2,3"
-        ],
-        "enabled": true,
-        "cron": "30 12 * * 1,2,3",
-        "days_of_week": [
-          1,
-          2,
-          3
-        ],
-        "clips_per_day": 1,
-        "clips_per_run": 1,
-        "recurring": true,
-        "campaign_duration_days": 90
-      },
-      "status": "active",
-      "pinned": true,
-      "rules": {
-        "max_duration_sec": 60,
-        "aspect_ratio": "9:16",
-        "banned_words": [],
-        "notes": "Primary clipping campaign for Read wordmark, now scheduled 6pm Mon-Tue-Wed",
-        "brief_url": "https://reachclipping.whop.site/brief/lw7ngf0aumSoNJTJBzirnBeo",
-        "drive_url": "https://drive.google.com/drive/folders/1gudeGGl4yWgwFeVHKgvUez9zFD_AZS6M",
-        "assets_path": "C:\\Users\\dell\\Downloads\\Read_Wordmark_Mono_white.png"
-      },
-      "sources": [
-        "https://www.youtube.com/watch?v=rgpwrIfDPSc"
-      ]
-    },
     {
       "id": "new-campaign-2026-12-21",
       "name": "New Campaign - Mon/Tue/Wed 6pm",
