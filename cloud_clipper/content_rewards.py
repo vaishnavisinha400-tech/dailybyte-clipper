@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import requests
@@ -77,6 +79,66 @@ def rank_campaigns(campaigns: list[Campaign]) -> list[Campaign]:
     )
 
 
+_LEGACY_TJR_URL_MARKERS = ("@tjrtrades", "@trichestrades", "kick.com/tjr")
+
+
+def _filter_legacy_tjr_urls(urls: list[str] | None, *, fallback_enabled: bool) -> list[str]:
+    cleaned = [url.strip() for url in (urls or []) if url and url.strip()]
+    if fallback_enabled:
+        return cleaned
+    filtered = [
+        url
+        for url in cleaned
+        if not any(marker in url.lower() for marker in _LEGACY_TJR_URL_MARKERS)
+    ]
+    if len(filtered) != len(cleaned):
+        logger.info("Ignoring legacy TJR/Kick TARGET_CAMPAIGN_SOURCE_URLS because FALLBACK_CAMPAIGN_TJR is disabled")
+    return filtered
+
+
+def _load_fallback_campaigns_from_json(path: Path | None = None) -> list[Campaign]:
+    campaigns_path = path or (Path(__file__).resolve().parent.parent / "data" / "campaigns.json")
+    try:
+        data = json.loads(campaigns_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        logger.warning("Failed to load fallback campaigns from %s: %s", campaigns_path, exc)
+        return []
+
+    raw_items = data.get("campaigns") if isinstance(data, dict) else []
+    if not isinstance(raw_items, list):
+        return []
+
+    campaigns: list[Campaign] = []
+    for item in raw_items:
+        if not isinstance(item, dict):
+            continue
+        status = str(item.get("status") or "").strip().lower()
+        if status != "active":
+            continue
+        raw_sources = item.get("sources") or item.get("source_urls") or item.get("sourceUrls") or []
+        if isinstance(raw_sources, str):
+            raw_sources = [raw_sources]
+        rules = item.get("rules") if isinstance(item.get("rules"), dict) else {}
+        raw_budget = item.get("remaining_budget", item.get("remainingBudget", item.get("remaining_budget_usd")))
+        campaigns.append(
+            Campaign(
+                id=str(item.get("id", "")),
+                title=str(item.get("title") or item.get("name") or "Untitled Campaign"),
+                description=str(item.get("description") or rules.get("notes") or ""),
+                niche_tags=list(item.get("tags") or item.get("categories") or []),
+                rpm_usd=float(item.get("rpm", item.get("rate_per_1k", item.get("rpm_usd", 0))) or 0),
+                remaining_budget_usd=float(raw_budget) if raw_budget is not None else 1.0,
+                status="active",
+                source_urls=[str(u).strip() for u in raw_sources if str(u).strip()],
+                required_hashtags=list(item.get("required_hashtags") or item.get("hashtags") or []),
+                watermark_url=item.get("watermark_url") or item.get("watermarkUrl"),
+                platforms=list(item.get("platforms") or []),
+            )
+        )
+    logger.info("Loaded %d active fallback campaigns from %s", len(campaigns), campaigns_path)
+    return campaigns
+
+
 def select_target_campaign(
     campaigns: list[Campaign],
     *,
@@ -92,18 +154,24 @@ def select_target_campaign(
     A live target with exhausted budget is never replaced by an assumed-active
     fallback.
     """
+    effective_fallback_urls = _filter_legacy_tjr_urls(
+        fallback_source_urls, fallback_enabled=fallback_enabled
+    )
     target_id = target_id.strip()
     target_name_normalized = re.sub(r"[^a-z0-9]+", " ", target_name.lower()).strip()
-    target_matches = [
-        campaign
-        for campaign in campaigns
-        if (target_id and campaign.id == target_id)
-        or (
-            target_name_normalized
-            and re.sub(r"[^a-z0-9]+", " ", campaign.title.lower()).strip()
-            == target_name_normalized
-        )
-    ]
+    if not target_id and not target_name_normalized:
+        target_matches = [c for c in campaigns if c.status == "active"]
+    else:
+        target_matches = [
+            campaign
+            for campaign in campaigns
+            if (target_id and campaign.id == target_id)
+            or (
+                target_name_normalized
+                and re.sub(r"[^a-z0-9]+", " ", campaign.title.lower()).strip()
+                == target_name_normalized
+            )
+        ]
     if target_matches:
         live_campaign = rank_campaigns(target_matches)[0]
         if live_campaign.remaining_budget_usd <= 0:
@@ -113,9 +181,7 @@ def select_target_campaign(
             logger.info("Pinned live campaign %s does not accept Instagram", live_campaign.title)
             return None, "none"
         if not live_campaign.source_urls:
-            live_campaign.source_urls = [
-                url.strip() for url in (fallback_source_urls or []) if url.strip()
-            ]
+            live_campaign.source_urls = list(effective_fallback_urls)
             if not live_campaign.source_urls:
                 logger.warning("Pinned live campaign %s has no source URLs", live_campaign.title)
                 return None, "none"
@@ -126,7 +192,7 @@ def select_target_campaign(
     if not fallback_enabled:
         return None, "none"
 
-    sources = [url.strip() for url in (fallback_source_urls or []) if url.strip()]
+    sources = list(effective_fallback_urls)
     if not sources:
         logger.warning("TJR campaign fallback disabled for this run: no fallback source URLs configured")
         return None, "none"
@@ -256,6 +322,12 @@ class ContentRewardsClient:
                 last_status = getattr(getattr(exc, "response", None), "status_code", None)
 
         if payload is None:
+            if last_status == 404:
+                logger.warning(
+                    "All %d Content Rewards campaign endpoints returned HTTP 404; falling back to data/campaigns.json",
+                    len(endpoints),
+                )
+                return _load_fallback_campaigns_from_json()
             logger.error(
                 "All %d Content Rewards campaign endpoint attempts failed (last HTTP status: %s)",
                 len(endpoints),

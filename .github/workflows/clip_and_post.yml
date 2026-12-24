@@ -124,7 +124,7 @@ jobs:
           TARGET_CAMPAIGN_NAME: ${{ vars.TARGET_CAMPAIGN_NAME }}
           TARGET_CAMPAIGN_ID: ${{ vars.TARGET_CAMPAIGN_ID }}
           FALLBACK_CAMPAIGN_TJR: ${{ vars.FALLBACK_CAMPAIGN_TJR || 'false' }}
-          TARGET_CAMPAIGN_SOURCE_URLS: ${{ vars.TARGET_CAMPAIGN_SOURCE_URLS }}
+          TARGET_CAMPAIGN_SOURCE_URLS: ${{ vars.FALLBACK_CAMPAIGN_TJR == 'true' && vars.TARGET_CAMPAIGN_SOURCE_URLS || '' }}
           TARGET_CAMPAIGN_RPM_USD: ${{ vars.TARGET_CAMPAIGN_RPM_USD || '0' }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
