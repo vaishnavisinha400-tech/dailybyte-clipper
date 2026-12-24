@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-24T16:33:28.879Z",
+  "generated": "2026-12-24T16:33:43.311Z",
   "version": "1.0.0",
   "campaigns": [
     {
@@ -134,19 +134,21 @@
       ],
       "drive_folder_added": false,
       "schedule": {
-        "total_clips": 90,
+        "total_clips": 12,
         "days": [
           "Mon",
           "Tue",
           "Wed"
         ],
-        "uploads_per_day": 1,
+        "uploads_per_day": 2,
         "time_slots": [
-          "22:00"
+          "22:00",
+          "18:00"
         ],
         "timezone": "IST",
         "utc_crons": [
-          "30 16 * * 1,2,3"
+          "30 16 * * 1,2,3",
+          "30 12 * * 1,2,3"
         ],
         "enabled": true,
         "cron": "30 16 * * 1,2,3",
@@ -155,7 +157,7 @@
           2,
           3
         ],
-        "clips_per_day": 1,
+        "clips_per_day": 2,
         "clips_per_run": 1,
         "recurring": true,
         "campaign_duration_days": 90
