@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-24T16:33:00.267Z",
+  "generated": "2026-12-24T16:33:28.879Z",
   "version": "1.0.0",
   "campaigns": [
     {
@@ -72,19 +72,21 @@
       "yt_video_urls": [],
       "drive_folder_added": true,
       "schedule": {
-        "total_clips": 90,
+        "total_clips": 12,
         "days": [
           "Thu",
           "Fri",
           "Sat"
         ],
-        "uploads_per_day": 1,
+        "uploads_per_day": 2,
         "time_slots": [
-          "22:00"
+          "22:00",
+          "18:00"
         ],
         "timezone": "IST",
         "utc_crons": [
-          "30 16 * * 4,5,6"
+          "30 16 * * 4,5,6",
+          "30 12 * * 4,5,6"
         ],
         "enabled": true,
         "cron": "30 16 * * 4,5,6",
@@ -93,7 +95,7 @@
           5,
           6
         ],
-        "clips_per_day": 1,
+        "clips_per_day": 2,
         "clips_per_run": 1,
         "recurring": true,
         "campaign_duration_days": 90
