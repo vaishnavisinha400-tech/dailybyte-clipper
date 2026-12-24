@@ -1,68 +1,7 @@
 {
-  "generated": "2026-12-24T16:32:42.793Z",
+  "generated": "2026-12-24T16:33:00.267Z",
   "version": "1.0.0",
   "campaigns": [
-    {
-      "id": "new-campaign-2026-12-21",
-      "name": "New Campaign - Mon/Tue/Wed 6pm",
-      "drive_urls": [
-        "https://drive.google.com/drive/folders/1gudeGGl4yWgwFeVHKgvUez9zFD_AZS6M",
-        "https://drive.google.com/file/d/1Y7mqUdaje8xOZ7QustVjqG6DQ1NUfNqd/view"
-      ],
-      "brief_url": "https://reachclipping.whop.site/brief/lw7ngf0aumSoNJTJBzirnBeo",
-      "video_source_mode": "drive_folder",
-      "yt_video_urls": [],
-      "drive_folder_added": true,
-      "schedule": {
-        "total_clips": 120,
-        "days": [
-          "Mon",
-          "Tue",
-          "Wed"
-        ],
-        "uploads_per_day": 4,
-        "time_slots": [
-          "18:00",
-          "12:00",
-          "14:00",
-          "16:00"
-        ],
-        "timezone": "IST",
-        "utc_crons": [
-          "30 12 * * 1,2,3",
-          "30 6 * * 1,2,3",
-          "30 8 * * 1,2,3",
-          "30 10 * * 1,2,3"
-        ],
-        "enabled": true,
-        "cron": "30 12 * * 1,2,3",
-        "days_of_week": [
-          1,
-          2,
-          3
-        ],
-        "clips_per_day": 4,
-        "clips_per_run": 4,
-        "recurring": true,
-        "campaign_duration_days": 30
-      },
-      "status": "active",
-      "pinned": false,
-      "rules": {
-        "max_duration_sec": 60,
-        "aspect_ratio": "9:16",
-        "banned_words": [],
-        "notes": "New campaign scheduled for Mon/Tue/Wed 6pm, 12 total reels",
-        "brief_url": "https://reachclipping.whop.site/brief/lw7ngf0aumSoNJTJBzirnBeo",
-        "drive_url": "https://drive.google.com/drive/folders/1gudeGGl4yWgwFeVHKgvUez9zFD_AZS6M",
-        "assets_path": "C:\\Users\\dell\\Downloads\\New_Campaign_Assets"
-      },
-      "sources": [
-        "https://drive.google.com/drive/folders/1gudeGGl4yWgwFeVHKgvUez9zFD_AZS6M",
-        "https://drive.google.com/file/d/1Y7mqUdaje8xOZ7QustVjqG6DQ1NUfNqd/view",
-        "https://contentrewards.com/c/campaigns/546a86df-1be3-4e5f-9fc0-15200b0336cf"
-      ]
-    },
     {
       "id": "thu-fri-sat-6pm-campaign",
       "name": "Thu/Fri/Sat 6pm Campaign",
