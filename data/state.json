@@ -114,11 +114,21 @@
         "saves": null,
         "avg_watch_sec": null
       }
+    },
+    {
+      "date": "2026-12-24",
+      "timestamp": "2026-12-24T16:03:48.868257+00:00",
+      "source_id": "1MKAMLfda0M1iYhn7zENxZK5WBUGcy70Y",
+      "campaign_id": "reach-clipping-read-mono",
+      "campaign_title": "Reach Clipping - Read Wordmark Campaign",
+      "reel_permalink": "https://www.instagram.com/reel/DhVlmMzPnWM/",
+      "submitted": false
     }
   ],
   "daily_post_counts": {
     "2026-12-17": 2,
     "2026-12-20": 2,
-    "2026-12-23": 2
+    "2026-12-23": 2,
+    "2026-12-24": 1
   }
 }
