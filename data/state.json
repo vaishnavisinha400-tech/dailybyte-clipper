@@ -142,6 +142,15 @@
       "campaign_title": "Thu/Fri/Sat 6pm Campaign",
       "reel_permalink": "https://www.instagram.com/reel/DhYJsZJyvp2/",
       "submitted": false
+    },
+    {
+      "date": "2026-12-25",
+      "timestamp": "2026-12-25T22:05:28.291088+00:00",
+      "source_id": "1q1LbahunCnRmV3jv5v1CmPoSG_KPD8LN",
+      "campaign_id": "thu-fri-sat-6pm-campaign",
+      "campaign_title": "Thu/Fri/Sat 6pm Campaign",
+      "reel_permalink": "https://www.instagram.com/reel/DhYzxlggEN1/",
+      "submitted": false
     }
   ],
   "daily_post_counts": {
@@ -149,6 +158,6 @@
     "2026-12-20": 2,
     "2026-12-23": 2,
     "2026-12-24": 2,
-    "2026-12-25": 1
+    "2026-12-25": 2
   }
 }
