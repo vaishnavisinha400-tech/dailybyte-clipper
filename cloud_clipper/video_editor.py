@@ -229,6 +229,8 @@ def render_vertical_reel(
 
     cmd.extend(
         [
+            "-threads",
+            "2",
             "-c:v",
             "libx264",
             "-preset",
@@ -237,10 +239,16 @@ def render_vertical_reel(
             "21",
             "-pix_fmt",
             "yuv420p",
+            "-af",
+            "loudnorm=I=-14:TP=-1.5:LRA=11",
             "-c:a",
             "aac",
             "-b:a",
-            "128k",
+            "192k",
+            "-ar",
+            "48000",
+            "-ac",
+            "2",
             "-movflags",
             "+faststart",
             str(output_path),

@@ -165,18 +165,15 @@ jobs:
             cp "$SRC" /tmp/out/reel.mp4
             exit 0
           fi
-          TRACK=$(node -e 'const fs = require("fs"); const cat = JSON.parse(fs.readFileSync("cloud_clipper/assets/music/catalog.json", "utf8")); const list = cat[process.env.CLIP_MODE] || []; if (!list.length) process.exit(2); console.log(list[Math.floor(Math.random() * list.length)]);' || true)
-          if [ -z "$TRACK" ]; then
+          TRACK=$(node -e 'const fs = require("fs"); const cat = JSON.parse(fs.readFileSync("cloud_clipper/assets/music/catalog.json", "utf8")); const list = cat[process.env.CLIP_MODE] || []; if (!list.length) process.exit(2); console.log(list[Math.floor(Math.random() * list.length)]);' 2>/dev/null || true)
+          if [ -z "$TRACK" ] || [ ! -f "cloud_clipper/$TRACK" ]; then
+            echo "No background track for mode ${CLIP_MODE}; copying reel without background audio"
             cp "$SRC" /tmp/out/reel.mp4
             exit 0
           fi
-          # Handle kick:vod NOT_FOUND: if track lookup fails or track not found, fall back to no track
-          if [ $? -ne 0 ] || [ -z "$TRACK" ]; then
-            logger.info "Kick VOD track not found; proceeding without background audio"
-            cp "$SRC" /tmp/out/reel.mp4
-            exit 0
-          fi
-          ffmpeg -y -i "$SRC" -i "cloud_clipper/$TRACK" -filter_complex "[1:a]aloop=loop=-1:size=2e+09,volume=${DUCK_GAIN}[bg];[bg][0:a]sidechaincompress=threshold=0.08:ratio=6:attack=20:release=250:makeup=1[ducked];[0:a][ducked]amix=inputs=2:duration=first:dropout_transition=2[aout]" -map 0:v -map "[aout]" -c:v copy -c:a aac -b:a 192k /tmp/out/reel.mp4
+          # BGM is ducked under narration, then normalised to -14 LUFS, 48 kHz stereo AAC.
+          ffmpeg -y -threads 2 -i "$SRC" -i "cloud_clipper/$TRACK" -filter_complex "[1:a]aloop=loop=-1:size=2e+09,volume=${DUCK_GAIN}[bg];[bg][0:a]sidechaincompress=threshold=0.08:ratio=6:attack=20:release=250:makeup=1[ducked];[0:a][ducked]amix=inputs=2:duration=first:dropout_transition=2,loudnorm=I=-14:TP=-1.5:LRA=11[aout]" -map 0:v -map "[aout]" -c:v copy -c:a aac -b:a 192k -ar 48000 -ac 2 -movflags +faststart /tmp/out/reel.mp4
+          ffprobe -v error -show_entries stream=codec_type,codec_name,width,height,sample_rate,channels -of compact /tmp/out/reel.mp4 || true
 
       - name: Sync Content Rewards state to secrets
         if: ${{ inputs.dry_run != 'true' && inputs.diagnose != 'true' && github.event_name != 'pull_request' && env.GH_TOKEN != '' }}
