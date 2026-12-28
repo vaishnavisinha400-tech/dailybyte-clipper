@@ -68,3 +68,10 @@ def test_posts_today_by_campaign():
         {"date": "2026-12-27", "campaign_id": "b"},
     ])
     assert s.posts_today_by_campaign("2026-12-28") == {"a": 2}
+
+
+def test_fallback_campaign_extracts_cr_uuid():
+    from cloud_clipper.content_rewards import _load_fallback_campaigns_from_json
+    camps = {c.id: c for c in _load_fallback_campaigns_from_json()}
+    assert camps["mon-tue-wed-10pm-campaign"].cr_id == "d71362ee-26cf-40a1-9a83-ab526625d197"
+    assert camps["thu-fri-sat-6pm-campaign"].cr_id == "f85b41dd-a240-403a-847f-e50d83133d31"

@@ -676,7 +676,7 @@ def run_pipeline(config: Config) -> int:
 
     try:
         logger.info("Submitting published Reel to campaign %s", selected_campaign.id)
-        submitted = _submit_with_retry(cr_client, selected_campaign.id, reel_permalink)
+        submitted = _submit_with_retry(cr_client, selected_campaign.cr_id or selected_campaign.id, reel_permalink)
     except (SessionExpiredError, ManualCheckRequiredError) as exc:
         logger.error("Content Rewards auth error during submission: %s", exc)
         # Try to refresh auth and retry once
@@ -684,7 +684,7 @@ def run_pipeline(config: Config) -> int:
             logger.info("Attempting to refresh Content Rewards session and retry...")
             session_data = asyncio.run(auth_manager.get_valid_session())
             cr_client.update_auth(headers=session_data.headers)
-            submitted = _submit_with_retry(cr_client, selected_campaign.id, reel_permalink)
+            submitted = _submit_with_retry(cr_client, selected_campaign.cr_id or selected_campaign.id, reel_permalink)
         except (SessionValidationError, AuthenticationBlockedError, SessionExpiredError, ManualCheckRequiredError) as retry_exc:
             notifier.notify_error(
                 "Manual Content Rewards Submission Needed",

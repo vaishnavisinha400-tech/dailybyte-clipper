@@ -43,6 +43,7 @@ class Campaign:
     time_slots: list[int] = field(default_factory=list)
     timezone_name: str = "Asia/Kolkata"
     clips_per_day: int = 1
+    cr_id: str = ""  # real Content Rewards campaign UUID, if known
 
     @property
     def rpm_label(self) -> str:
@@ -146,9 +147,16 @@ def _load_fallback_campaigns_from_json(path: Path | None = None) -> list[Campaig
             source_urls.append(drive_url)
         days_of_week = [int(d) for d in (schedule.get("days_of_week") or []) if isinstance(d, (int, float))]
         time_slots = [int(h) for h in (schedule.get("time_slots") or []) if isinstance(h, (int, float))]
+        _uuid_re = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+        _cr_match = None
+        for _candidate in [str(item.get("brief_url") or ""), str(rules.get("brief_url") or "")] + source_urls:
+            _cr_match = re.search(_uuid_re, _candidate)
+            if _cr_match:
+                break
         campaigns.append(
             Campaign(
                 id=str(item.get("id", "")),
+                cr_id=_cr_match.group(0) if _cr_match else "",
                 title=str(item.get("title") or item.get("name") or "Untitled Campaign"),
                 description=str(item.get("description") or rules.get("notes") or ""),
                 niche_tags=list(item.get("tags") or item.get("categories") or []),
