@@ -28,6 +28,8 @@ import asyncio
 from cloud_clipper.content_rewards import (
     ContentRewardsClient,
     ManualCheckRequiredError,
+    _load_fallback_campaigns_from_json,
+    select_campaigns_for_run,
     select_target_campaign,
     SessionExpiredError,
 )
@@ -116,6 +118,42 @@ def _submit_with_retry(cr_client: ContentRewardsClient, campaign_id: str, reel_u
             raise
 
 
+def _overlay_background_audio(reel_path, work_dir):
+    """Duck catalog background music under narration BEFORE upload/publish.
+
+    Controlled by CLIP_MODE env (intense/classical/news/podcast/none).
+    Any failure returns the original reel unchanged.
+    """
+    import json as _json, os as _os, random as _random, subprocess as _sp
+    from pathlib import Path as _P
+    mode = _os.environ.get("CLIP_MODE", "intense").strip().lower()
+    if mode in ("", "none"):
+        return reel_path
+    catalog = _P(__file__).parent / "assets" / "music" / "catalog.json"
+    try:
+        tracks = _json.loads(catalog.read_text(encoding="utf-8")).get(mode, [])
+        if not tracks:
+            return reel_path
+        track = _P(__file__).parent / _random.choice(tracks)
+        if not track.exists():
+            logger.warning("Background track missing: %s", track)
+            return reel_path
+        out = _P(work_dir) / (reel_path.stem + "_bgm.mp4")
+        gain = _os.environ.get("DUCK_GAIN", "0.35")
+        fc = (f"[1:a]aloop=loop=-1:size=2e+09,volume={gain}[bg];"
+              "[bg][0:a]sidechaincompress=threshold=0.08:ratio=6:attack=20:release=250:makeup=1[ducked];"
+              "[0:a][ducked]amix=inputs=2:duration=first:dropout_transition=2,loudnorm=I=-14:TP=-1.5:LRA=11[aout]")
+        _sp.run(["ffmpeg","-y","-threads","2","-i",str(reel_path),"-i",str(track),
+                 "-filter_complex",fc,"-map","0:v","-map","[aout]","-c:v","copy",
+                 "-c:a","aac","-b:a","192k","-ar","48000","-ac","2",
+                 "-movflags","+faststart",str(out)],
+                check=True, capture_output=True, timeout=300)
+        logger.info("Background audio (%s) mixed before publish -> %s", mode, out)
+        return out
+    except Exception as exc:
+        logger.warning("Background audio overlay failed (%s); publishing original reel", type(exc).__name__)
+        return reel_path
+
 def _try_resolve_gdrive_candidates(folder_id: str) -> tuple[list[tuple[str, ResolvedSource]], dict[str, tuple[object, DriveVideoItem]]]:
     """Discover Drive videos recursively (including shortcuts); returns empty on failure."""
     if not folder_id.strip() or not os.environ.get("GDRIVE_SERVICE_ACCOUNT_JSON", "").strip():
@@ -140,6 +178,129 @@ def _try_resolve_gdrive_candidates(folder_id: str) -> tuple[list[tuple[str, Reso
         by_id[item.file_id] = (service, item)
     logger.info("Discovered %d Google Drive video candidate(s) from folder %s", len(pool), folder_id.strip())
     return pool, by_id
+
+
+_GDRIVE_FOLDER_RE = re.compile(r"drive\.google\.com/drive/(?:u/\d+/)?folders/([A-Za-z0-9_-]+)")
+_GDRIVE_FILE_RE = re.compile(r"drive\.google\.com/file/d/([A-Za-z0-9_-]+)")
+_NON_VIDEO_SOURCE_HOSTS = (
+    "contentrewards.com",
+    "docs.google.com",
+    "reachclipping.whop.site",
+)
+
+
+def _is_non_video_source_url(url: str) -> bool:
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower()
+    if any(host == h or host.endswith(f".{h}") for h in _NON_VIDEO_SOURCE_HOSTS):
+        return True
+    if host.startswith("brief-") and "vectorclips.com" in host:
+        return True
+    return False
+
+
+def _try_resolve_gdrive_file(file_id: str) -> tuple[list[tuple[str, ResolvedSource]], dict[str, tuple[object, DriveVideoItem]]]:
+    """Build a single DriveVideoItem candidate for a direct Drive file URL."""
+    if not file_id.strip() or not os.environ.get("GDRIVE_SERVICE_ACCOUNT_JSON", "").strip():
+        return [], {}
+    try:
+        service = build_drive_service()
+        meta = (
+            service.files()
+            .get(fileId=file_id.strip(), fields="id,name,mimeType,size", supportsAllDrives=True)
+            .execute()
+        )
+        item = DriveVideoItem(
+            file_id=meta.get("id", file_id.strip()),
+            name=meta.get("name", f"{file_id.strip()}.mp4"),
+            mime_type=meta.get("mimeType", "video/mp4"),
+            path_trail=meta.get("name", file_id.strip()),
+            size_bytes=int(meta["size"]) if meta.get("size") is not None else None,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Google Drive file lookup failed for %s (%s)", file_id, type(exc).__name__)
+        return [], {}
+    gdrive_url = f"https://drive.google.com/file/d/{item.file_id}/view"
+    resolved = ResolvedSource(
+        video_id=item.file_id,
+        title=item.path_trail or item.name,
+        url=gdrive_url,
+        duration_seconds=None,
+    )
+    return [(gdrive_url, resolved)], {item.file_id: (service, item)}
+
+
+def _collect_campaign_candidates(
+    campaign,
+    *,
+    state: PipelineState,
+    config: Config,
+    warn_youtube_auth,
+) -> tuple[list[tuple[str, ResolvedSource]], dict[str, tuple[object, DriveVideoItem]]]:
+    """Resolve unprocessed video candidates from a campaign's own sources."""
+    candidate_pool: list[tuple[str, ResolvedSource]] = []
+    gdrive_items_by_id: dict[str, tuple[object, DriveVideoItem]] = {}
+    seen_video_ids: set[str] = set()
+
+    def _add_candidate(src_url: str, candidate: ResolvedSource) -> None:
+        if candidate.video_id in seen_video_ids:
+            return
+        if state.has_processed_source(candidate.video_id):
+            logger.info(
+                "Skipping already-processed source %s (%s) for campaign %s",
+                candidate.video_id,
+                candidate.title,
+                campaign.id,
+            )
+            return
+        seen_video_ids.add(candidate.video_id)
+        candidate_pool.append((src_url, candidate))
+
+    for src_url in campaign.source_urls:
+        if _is_non_video_source_url(src_url):
+            logger.debug("Skipping non-video brief/campaign URL on %s", _source_host_label(src_url))
+            continue
+
+        folder_match = _GDRIVE_FOLDER_RE.search(src_url)
+        if folder_match:
+            g_pool, g_by_id = _try_resolve_gdrive_candidates(folder_match.group(1))
+            gdrive_items_by_id.update(g_by_id)
+            for g_url, g_cand in g_pool:
+                _add_candidate(g_url, g_cand)
+            continue
+
+        file_match = _GDRIVE_FILE_RE.search(src_url)
+        if file_match:
+            g_pool, g_by_id = _try_resolve_gdrive_file(file_match.group(1))
+            gdrive_items_by_id.update(g_by_id)
+            for g_url, g_cand in g_pool:
+                _add_candidate(g_url, g_cand)
+            continue
+
+        try:
+            candidates = resolve_source_videos(
+                src_url,
+                min_duration_seconds=config.min_source_video_seconds,
+                max_duration_seconds=config.max_source_duration_seconds,
+            )
+        except Exception as exc:
+            logger.warning(
+                "Could not resolve campaign source on %s (%s)",
+                _source_host_label(src_url),
+                _source_resolution_error_label(exc),
+            )
+            warn_youtube_auth(src_url, exc)
+            continue
+
+        logger.info(
+            "Resolved %d candidate source video(s) from %s",
+            len(candidates),
+            _source_host_label(src_url),
+        )
+        for candidate in candidates:
+            _add_candidate(src_url, candidate)
+
+    return candidate_pool, gdrive_items_by_id
 
 
 def _source_resolution_error_label(exc: Exception) -> str:
@@ -280,8 +441,8 @@ def run_pipeline(config: Config) -> int:
 
     cr_client = ContentRewardsClient(
         config.content_rewards_base_url,
-        cookie="",
-        bearer="",
+        cookie=config.content_rewards_cookie,
+        bearer=config.content_rewards_bearer,
         campaigns_endpoint=config.content_rewards_campaigns_endpoint,
         submit_endpoint=config.content_rewards_submit_endpoint,
     )
@@ -293,29 +454,38 @@ def run_pipeline(config: Config) -> int:
         campaigns = cr_client.fetch_active_campaigns()
         logger.info("Fetched %d campaign records from Content Rewards", len(campaigns))
     except (SessionExpiredError, ManualCheckRequiredError) as exc:
-        logger.error("Content Rewards auth/check error: %s; proceeding with fallback", exc)
+        logger.error("Content Rewards auth/check error: %s; loading local campaigns.json", exc)
         notifier.notify_error("Content Rewards Action Needed", str(exc))
-        campaigns = []
+        campaigns = _load_fallback_campaigns_from_json()
     except Exception as exc:
-        if not config.fallback_campaign_tjr:
-            logger.exception("Failed to fetch Content Rewards campaigns")
-            notifier.notify_error("Content Rewards Fetch Error", str(exc))
-            return 1
-        logger.warning(
-            "Campaign discovery failed (%s); trying configured pinned campaign fallback",
-            type(exc).__name__,
-        )
-        campaigns = []
+        if config.fallback_campaign_tjr:
+            logger.warning(
+                "Campaign discovery failed (%s); trying configured pinned campaign fallback",
+                type(exc).__name__,
+            )
+            campaigns = []
+        else:
+            campaigns = _load_fallback_campaigns_from_json()
+            if not campaigns:
+                logger.exception("Failed to fetch Content Rewards campaigns")
+                notifier.notify_error("Content Rewards Fetch Error", str(exc))
+                return 1
+            logger.warning(
+                "Campaign discovery failed (%s); using %d active campaign(s) from data/campaigns.json",
+                type(exc).__name__,
+                len(campaigns),
+            )
 
-    selected_campaign, campaign_source = select_target_campaign(
+    eligible_campaigns = select_campaigns_for_run(
         campaigns,
         target_name=config.target_campaign_name,
         target_id=config.target_campaign_id,
         fallback_enabled=config.fallback_campaign_tjr,
         fallback_source_urls=config.target_campaign_source_urls,
         fallback_rpm_usd=config.target_campaign_rpm_usd,
+        posts_today_by_campaign=state.posts_today_by_campaign(),
     )
-    if not selected_campaign:
+    if not eligible_campaigns:
         msg = (
             f"Target campaign '{config.target_campaign_name or config.target_campaign_id or 'default'}' is unavailable, ineligible, "
             "or has no budget; skipping post."
@@ -324,65 +494,46 @@ def run_pipeline(config: Config) -> int:
         notifier.notify_warning("Pinned Campaign Unavailable", msg)
         return 0
 
-    # Guard: skip closed/ended/inactive campaigns
-    if selected_campaign.status != "active":
-        msg = (
-            f"Campaign '{_format_alert_campaign_label(selected_campaign, campaign_source)}' (id={selected_campaign.id}) is "
-            f"not active (status={selected_campaign.status}); skipping render/publish/submit."
-        )
-        logger.info(msg)
-        notifier.notify_warning("Campaign Inactive", msg)
-        return 0
-
-    logger.info(
-        "Evaluating pinned campaign %s via %s source (%d candidate source URLs)",
-        selected_campaign.title,
-        campaign_source,
-        len(selected_campaign.source_urls),
-    )
+    selected_campaign = None
+    campaign_source = "none"
     selected_source_url = None
     selected_resolved: ResolvedSource | None = None
-    gdrive_folder_id = os.environ.get("GDRIVE_SOURCE_FOLDER_ID", "").strip()
-    candidate_pool, gdrive_items_by_id = _try_resolve_gdrive_candidates(gdrive_folder_id)
-    if candidate_pool:
-        selected_source_url, selected_resolved = candidate_pool[0]
-    for src_url in ( [] if candidate_pool else selected_campaign.source_urls ):
-        try:
-            candidates = resolve_source_videos(
-                src_url,
-                min_duration_seconds=config.min_source_video_seconds,
-                max_duration_seconds=config.max_source_duration_seconds,
+    candidate_pool: list[tuple[str, ResolvedSource]] = []
+    gdrive_items_by_id: dict[str, tuple[object, DriveVideoItem]] = {}
+
+    for cand_campaign, cand_source in eligible_campaigns:
+        if cand_campaign.status != "active":
+            logger.info(
+                "Campaign '%s' (id=%s) is not active (status=%s); skipping.",
+                _format_alert_campaign_label(cand_campaign, cand_source),
+                cand_campaign.id,
+                cand_campaign.status,
             )
-        except Exception as exc:
-            logger.warning(
-                "Could not resolve campaign source on %s (%s)",
-                _source_host_label(src_url),
-                _source_resolution_error_label(exc),
-            )
-            warn_youtube_auth(src_url, exc)
             continue
 
         logger.info(
-            "Resolved %d candidate source video(s) from %s",
-            len(candidates),
-            _source_host_label(src_url),
+            "Evaluating campaign %s via %s source (%d candidate source URLs)",
+            cand_campaign.title,
+            cand_source,
+            len(cand_campaign.source_urls),
         )
-        for candidate in candidates:
-            if state.has_processed_source(candidate.video_id):
-                logger.info(
-                    "Skipping already-processed source %s (%s) for campaign %s",
-                    candidate.video_id,
-                    candidate.title,
-                    selected_campaign.id,
-                )
-                continue
-            candidate_pool.append((src_url, candidate))
-            if selected_resolved is None:
-                selected_resolved = candidate
-                selected_source_url = src_url
+        pool, g_by_id = _collect_campaign_candidates(
+            cand_campaign,
+            state=state,
+            config=config,
+            warn_youtube_auth=warn_youtube_auth,
+        )
+        if pool:
+            selected_campaign = cand_campaign
+            campaign_source = cand_source
+            candidate_pool = pool
+            gdrive_items_by_id = g_by_id
+            selected_source_url, selected_resolved = pool[0]
+            break
 
-    if not selected_resolved or not selected_source_url:
-        msg = f"No unprocessed source video could be resolved for pinned campaign '{_format_alert_campaign_label(selected_campaign, campaign_source)}'."
+    if not selected_campaign or not selected_resolved or not selected_source_url:
+        first_campaign, first_source = eligible_campaigns[0]
+        msg = f"No unprocessed source video could be resolved for campaign '{_format_alert_campaign_label(first_campaign, first_source)}'."
         logger.info(msg)
         notifier.notify_warning("No New Source Videos", msg)
         return 0
@@ -483,6 +634,8 @@ def run_pipeline(config: Config) -> int:
         reel_path,
         watermark_url=selected_campaign.watermark_url,
     )
+
+    reel_path = _overlay_background_audio(reel_path, work_dir)
 
     storage = GitHubReleaseStorage(
         repo=config.github_repository,

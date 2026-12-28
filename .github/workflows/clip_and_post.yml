@@ -1,9 +1,10 @@
-﻿name: Cloud Clip & Post (@thedailybyte__)
+name: Cloud Clip & Post (@thedailybyte__)
 
 on:
   schedule:
-    # Twice daily: 08:30 UTC (14:00 IST) and 17:30 UTC (23:00 IST)
-    - cron: "30 8,17 * * *"
+    # Twice daily: 12:30 UTC (18:00 IST) and 16:30 UTC (22:00 IST)
+    - cron: "30 12 * * *"
+    - cron: "30 16 * * *"
   workflow_dispatch:
     inputs:
       dry_run:
@@ -137,50 +138,21 @@ jobs:
           IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN || '' }}
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           DRY_RUN: ${{ inputs.dry_run || 'false' }}
-          GDRIVE_SOURCE_FOLDER_ID: ${{ vars.GDRIVE_SOURCE_FOLDER_ID || '1icYXt9oxk_Ms_drq_0Qxw96p0Mz0GD_X' }}
+          CLIP_MODE: ${{ inputs.clip_mode || 'intense' }}
+          DUCK_GAIN: "0.35"
+          GDRIVE_SOURCE_FOLDER_ID: ${{ vars.GDRIVE_SOURCE_FOLDER_ID || '' }}
           GDRIVE_SERVICE_ACCOUNT_JSON: ${{ secrets.GDRIVE_SERVICE_ACCOUNT_JSON }}
           GH_TOKEN: ${{ secrets.REPO_SECRETS_TOKEN }}
         run: python -m cloud_clipper.main
 
-      - name: Overlay background audio (30-40% ducked)
-        if: ${{ inputs.diagnose != 'true' && inputs.dry_run != 'true' }}
-        env:
-          CLIP_MODE: ${{ inputs.clip_mode || 'intense' }}
-          DUCK_GAIN: "0.35"
-        run: |
-          set -euo pipefail
-          # The pipeline renders the final reel to /tmp/cloud_clipper/reel_*.mp4;
-          # find the most recent video file that exists as the source
-          SRC=""
-          for cand in /tmp/cloud_clipper/reel_*.mp4 /tmp/cloud_clipper/*.mp4; do
-            if [ -f "$cand" ]; then SRC="$cand"; break; fi
-          done
-          # Fallback: any mp4 in /tmp/cloud_clipper/ or /tmp/out/
-          [ -n "$SRC" ] || for cand in /tmp/cloud_clipper/*.mp4 /tmp/out/*.mp4; do
-            if [ -f "$cand" ]; then SRC="$cand"; break; fi
-          done
-          [ -n "$SRC" ] || exit 0
-          mkdir -p /tmp/out
-          if [ "$CLIP_MODE" = "none" ]; then
-            cp "$SRC" /tmp/out/reel.mp4
-            exit 0
-          fi
-          TRACK=$(node -e 'const fs = require("fs"); const cat = JSON.parse(fs.readFileSync("cloud_clipper/assets/music/catalog.json", "utf8")); const list = cat[process.env.CLIP_MODE] || []; if (!list.length) process.exit(2); console.log(list[Math.floor(Math.random() * list.length)]);' 2>/dev/null || true)
-          if [ -z "$TRACK" ] || [ ! -f "cloud_clipper/$TRACK" ]; then
-            echo "No background track for mode ${CLIP_MODE}; copying reel without background audio"
-            cp "$SRC" /tmp/out/reel.mp4
-            exit 0
-          fi
-          # BGM is ducked under narration, then normalised to -14 LUFS, 48 kHz stereo AAC.
-          ffmpeg -y -threads 2 -i "$SRC" -i "cloud_clipper/$TRACK" -filter_complex "[1:a]aloop=loop=-1:size=2e+09,volume=${DUCK_GAIN}[bg];[bg][0:a]sidechaincompress=threshold=0.08:ratio=6:attack=20:release=250:makeup=1[ducked];[0:a][ducked]amix=inputs=2:duration=first:dropout_transition=2,loudnorm=I=-14:TP=-1.5:LRA=11[aout]" -map 0:v -map "[aout]" -c:v copy -c:a aac -b:a 192k -ar 48000 -ac 2 -movflags +faststart /tmp/out/reel.mp4
-          ffprobe -v error -show_entries stream=codec_type,codec_name,width,height,sample_rate,channels -of compact /tmp/out/reel.mp4 || true
+      # Background audio is mixed in cloud_clipper.main before upload/publish (CLIP_MODE).
 
       - name: Sync Content Rewards state to secrets
-        if: ${{ inputs.dry_run != 'true' && inputs.diagnose != 'true' && github.event_name != 'pull_request' && env.GH_TOKEN != '' }}
+        if: ${{ inputs.dry_run != 'true' && inputs.diagnose != 'true' && github.event_name != 'pull_request' }}
         env:
           GH_TOKEN: ${{ secrets.REPO_SECRETS_TOKEN }}
         run: |
-          gh secret set CONTENT_REWARDS_STATE_JSON --repo vaishnavisinha400-tech/dailybyte-clipper < data/content-rewards-state.json
+          if [ -z "$GH_TOKEN" ]; then echo "::warning::REPO_SECRETS_TOKEN unset; skipping CR state sync"; elif [ -f data/content-rewards-state.json ]; then gh secret set CONTENT_REWARDS_STATE_JSON --repo vaishnavisinha400-tech/dailybyte-clipper < data/content-rewards-state.json; fi
 
       - name: Remove temporary YouTube cookie file
         if: ${{ always() }}
@@ -194,10 +166,18 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add data/state.json
-          if ! git diff --cached --quiet; then
-            git commit -m "chore: update cloud clipper state [skip ci]" || true
-            # Guard against exit 128 when git commit has no msg or is empty; continue to push
-            git push || true
+          if git diff --cached --quiet; then
+            echo "No state change to persist."
+          else
+            git commit -m "chore: update cloud clipper state [skip ci]"
+            for attempt in 1 2 3; do
+              if git push; then echo "State persisted (attempt $attempt)."; exit 0; fi
+              echo "::warning::State push failed (attempt $attempt); rebasing and retrying"
+              git pull --rebase || true
+              sleep 5
+            done
+            echo "::error::Failed to persist data/state.json after 3 attempts"
+            exit 1
           fi
 
 

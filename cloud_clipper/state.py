@@ -39,7 +39,9 @@ class PipelineState:
             "posted_clips": self.posted_clips[-500:],
             "daily_post_counts": self.daily_post_counts,
         }
-        p.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        tmp = p.with_suffix(p.suffix + ".tmp")
+        tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        tmp.replace(p)
 
     def posts_today(self, day: str | None = None) -> int:
         key = day or utc_today()

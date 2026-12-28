@@ -6,8 +6,10 @@ import json
 import logging
 import re
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import requests
 
@@ -35,6 +37,12 @@ class Campaign:
     required_hashtags: list[str] = field(default_factory=list)
     watermark_url: str | None = None
     platforms: list[str] = field(default_factory=list)
+    pinned: bool = False
+    schedule_enabled: bool = True
+    days_of_week: list[int] = field(default_factory=list)
+    time_slots: list[int] = field(default_factory=list)
+    timezone_name: str = "Asia/Kolkata"
+    clips_per_day: int = 1
 
     @property
     def rpm_label(self) -> str:
@@ -119,7 +127,14 @@ def _load_fallback_campaigns_from_json(path: Path | None = None) -> list[Campaig
         if isinstance(raw_sources, str):
             raw_sources = [raw_sources]
         rules = item.get("rules") if isinstance(item.get("rules"), dict) else {}
+        schedule = item.get("schedule") if isinstance(item.get("schedule"), dict) else {}
         raw_budget = item.get("remaining_budget", item.get("remainingBudget", item.get("remaining_budget_usd")))
+        source_urls = [str(u).strip() for u in raw_sources if str(u).strip()]
+        drive_url = str(rules.get("drive_url") or "").strip()
+        if drive_url and drive_url not in source_urls:
+            source_urls.append(drive_url)
+        days_of_week = [int(d) for d in (schedule.get("days_of_week") or []) if isinstance(d, (int, float))]
+        time_slots = [int(h) for h in (schedule.get("time_slots") or []) if isinstance(h, (int, float))]
         campaigns.append(
             Campaign(
                 id=str(item.get("id", "")),
@@ -129,31 +144,83 @@ def _load_fallback_campaigns_from_json(path: Path | None = None) -> list[Campaig
                 rpm_usd=float(item.get("rpm", item.get("rate_per_1k", item.get("rpm_usd", 0))) or 0),
                 remaining_budget_usd=float(raw_budget) if raw_budget is not None else 1.0,
                 status="active",
-                source_urls=[str(u).strip() for u in raw_sources if str(u).strip()],
+                source_urls=source_urls,
                 required_hashtags=list(item.get("required_hashtags") or item.get("hashtags") or []),
                 watermark_url=item.get("watermark_url") or item.get("watermarkUrl"),
                 platforms=list(item.get("platforms") or []),
+                pinned=bool(item.get("pinned", False)),
+                schedule_enabled=bool(schedule.get("enabled", True)),
+                days_of_week=days_of_week,
+                time_slots=time_slots,
+                timezone_name=str(schedule.get("timezone") or "Asia/Kolkata"),
+                clips_per_day=int(schedule.get("clips_per_day") or 1),
             )
         )
     logger.info("Loaded %d active fallback campaigns from %s", len(campaigns), campaigns_path)
     return campaigns
 
 
-def select_target_campaign(
+def _resolve_tz(tz_name: str):
+    try:
+        return ZoneInfo(tz_name or "Asia/Kolkata")
+    except ZoneInfoNotFoundError:
+        if (tz_name or "").strip() in ("", "Asia/Kolkata", "Asia/Calcutta", "IST"):
+            return timezone(timedelta(hours=5, minutes=30))
+        return timezone.utc
+
+
+def _schedule_sort_key(
+    campaign: Campaign,
+    *,
+    now: datetime | None = None,
+    posts_today_by_campaign: dict[str, int] | None = None,
+) -> tuple[int, int, int, int, int, int, float, float]:
+    """Rank campaigns by schedule fit, daily quota remaining, and value.
+
+    Higher tuple values sort first (used with reverse=True).
+    """
+    ref_now = now or datetime.now(timezone.utc)
+    tz = _resolve_tz(campaign.timezone_name)
+    local_now = ref_now.astimezone(tz) if ref_now.tzinfo else ref_now.replace(tzinfo=timezone.utc).astimezone(tz)
+
+    posted_today = (posts_today_by_campaign or {}).get(campaign.id, 0)
+    needs_post_today = 1 if posted_today < max(1, campaign.clips_per_day) else 0
+    unposted_today = 1 if posted_today == 0 else 0
+
+    day_matches = 1 if (not campaign.days_of_week or local_now.isoweekday() in campaign.days_of_week) else 0
+    if campaign.time_slots:
+        min_hour_diff = min(abs(local_now.hour - slot) for slot in campaign.time_slots)
+        slot_matches = 1 if min_hour_diff <= 2 else 0
+        slot_proximity = -min_hour_diff
+    else:
+        slot_matches = 1
+        slot_proximity = 0
+
+    enabled_flag = 1 if campaign.schedule_enabled else 0
+    return (
+        enabled_flag,
+        needs_post_today,
+        day_matches,
+        slot_matches,
+        unposted_today,
+        slot_proximity,
+        campaign.rpm_usd,
+        campaign.remaining_budget_usd,
+    )
+
+
+def select_campaigns_for_run(
     campaigns: list[Campaign],
     *,
-    target_name: str,
+    target_name: str = "",
     target_id: str = "",
-    fallback_enabled: bool = True,
+    fallback_enabled: bool = False,
     fallback_source_urls: list[str] | None = None,
     fallback_rpm_usd: float = 0.5,
-) -> tuple[Campaign | None, str]:
-    """Pin selection to a configured campaign and safely construct its fallback.
-
-    Returns the campaign and a source label ("live", "fallback", or "none").
-    A live target with exhausted budget is never replaced by an assumed-active
-    fallback.
-    """
+    now: datetime | None = None,
+    posts_today_by_campaign: dict[str, int] | None = None,
+) -> list[tuple[Campaign, str]]:
+    """Return eligible campaigns ordered by target pinning or schedule fit."""
     effective_fallback_urls = _filter_legacy_tjr_urls(
         fallback_source_urls, fallback_enabled=fallback_enabled
     )
@@ -172,30 +239,41 @@ def select_target_campaign(
                 == target_name_normalized
             )
         ]
+
     if target_matches:
-        live_campaign = rank_campaigns(target_matches)[0]
-        if live_campaign.remaining_budget_usd <= 0:
-            logger.info("Pinned live campaign %s has no remaining budget", live_campaign.title)
-            return None, "none"
-        if not accepts_instagram(live_campaign):
-            logger.info("Pinned live campaign %s does not accept Instagram", live_campaign.title)
-            return None, "none"
-        if not live_campaign.source_urls:
-            live_campaign.source_urls = list(effective_fallback_urls)
-            if not live_campaign.source_urls:
-                logger.warning("Pinned live campaign %s has no source URLs", live_campaign.title)
-                return None, "none"
-            logger.info("Filled missing source URLs for pinned live campaign %s from configuration", live_campaign.title)
-        logger.info("Using live pinned campaign %s (%s)", live_campaign.title, live_campaign.id)
-        return live_campaign, "live"
+        ordered = sorted(
+            target_matches,
+            key=lambda c: _schedule_sort_key(
+                c, now=now, posts_today_by_campaign=posts_today_by_campaign
+            ),
+            reverse=True,
+        )
+        eligible: list[tuple[Campaign, str]] = []
+        for candidate in ordered:
+            if candidate.remaining_budget_usd <= 0:
+                logger.info("Campaign %s has no remaining budget", candidate.title)
+                continue
+            if not accepts_instagram(candidate):
+                logger.info("Campaign %s does not accept Instagram", candidate.title)
+                continue
+            if not candidate.source_urls:
+                candidate.source_urls = list(effective_fallback_urls)
+                if not candidate.source_urls:
+                    logger.warning("Campaign %s has no source URLs", candidate.title)
+                    continue
+                logger.info("Filled missing source URLs for campaign %s from configuration", candidate.title)
+            eligible.append((candidate, "live"))
+        if eligible:
+            return eligible
+        return []
 
     if not fallback_enabled:
-        return None, "none"
+        return []
 
     sources = list(effective_fallback_urls)
     if not sources:
         logger.warning("TJR campaign fallback disabled for this run: no fallback source URLs configured")
-        return None, "none"
+        return []
 
     campaign = Campaign(
         id=target_id or "tjr-100k-clipping-fallback",
@@ -216,7 +294,38 @@ def select_target_campaign(
         campaign.title,
         campaign.id,
     )
-    return campaign, "fallback"
+    return [(campaign, "fallback")]
+
+
+def select_target_campaign(
+    campaigns: list[Campaign],
+    *,
+    target_name: str,
+    target_id: str = "",
+    fallback_enabled: bool = True,
+    fallback_source_urls: list[str] | None = None,
+    fallback_rpm_usd: float = 0.5,
+) -> tuple[Campaign | None, str]:
+    """Pin selection to a configured campaign and safely construct its fallback.
+
+    Returns the campaign and a source label ("live", "fallback", or "none").
+    A live target with exhausted budget is never replaced by an assumed-active
+    fallback.
+    """
+    candidates = select_campaigns_for_run(
+        campaigns,
+        target_name=target_name,
+        target_id=target_id,
+        fallback_enabled=fallback_enabled,
+        fallback_source_urls=fallback_source_urls,
+        fallback_rpm_usd=fallback_rpm_usd,
+    )
+    if not candidates:
+        return None, "none"
+    chosen, source = candidates[0]
+    if source == "live":
+        logger.info("Using live pinned campaign %s (%s)", chosen.title, chosen.id)
+    return chosen, source
 
 
 class ContentRewardsClient:

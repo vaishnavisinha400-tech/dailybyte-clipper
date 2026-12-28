@@ -497,6 +497,23 @@ def _resolve_kick(
     return resolved
 
 
+def _is_dropbox(url: str) -> bool:
+    host = _host(url)
+    return host == "dropbox.com" or host.endswith(".dropbox.com")
+
+
+def _normalize_dropbox_url(url: str) -> str:
+    """Ensure Dropbox share URLs use dl=1 so direct downloads fetch media bytes."""
+    if not _is_dropbox(url):
+        return url
+    if "dl=0" in url:
+        return re.sub(r"([?&])dl=0\b", r"\1dl=1", url)
+    if "dl=" not in url:
+        sep = "&" if "?" in url else "?"
+        return f"{url}{sep}dl=1"
+    return url
+
+
 def _resolve_with_ytdlp(source_url: str, *, limit: int) -> list[ResolvedSource]:
     cmd = [
         "yt-dlp",
@@ -546,6 +563,17 @@ def resolve_source_videos(
             min_duration_seconds=min_duration_seconds,
             max_duration_seconds=max_duration_seconds,
         )
+    if _is_dropbox(source_url):
+        direct_url = _normalize_dropbox_url(source_url)
+        filename = Path(urlsplit(direct_url).path).name or "Dropbox Video"
+        return [
+            ResolvedSource(
+                video_id=_stable_id(direct_url),
+                title=filename,
+                url=direct_url,
+                duration_seconds=None,
+            )
+        ]
     return _resolve_with_ytdlp(source_url, limit=limit)
 
 
@@ -1019,7 +1047,7 @@ def download_source(
         if "NOT_FOUND" in stderr_last.upper():
             if _SKIP_BROKEN_KICK_VODS:
                 logger.info(
-                    "Kick VOD NOT_FOUND after all retries; circuit-breaker skipping source",
+                    "Kick VOD NOT_FOUND after all retries on %s; circuit-breaker skipping source",
                     _host(resolved.url),
                 )
                 # Skip to next candidate by raising SourceResolutionError
@@ -1029,7 +1057,7 @@ def download_source(
                 )
             else:
                 logger.warning(
-                    "Kick VOD returned NOT_FOUND after all retries; continuing to next candidate",
+                    "Kick VOD returned NOT_FOUND after all retries on %s; continuing to next candidate",
                     _host(resolved.url),
                 )
 

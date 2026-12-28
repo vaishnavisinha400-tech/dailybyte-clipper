@@ -94,7 +94,7 @@ DRY_RUN=false
 ```
 
 ## Workflow Schedule
-- **Twice daily**: 08:30 UTC (14:00 IST) and 17:30 UTC (23:00 IST)
+- **Twice daily**: 12:30 UTC (18:00 IST) and 16:30 UTC (22:00 IST) — matches `.github/workflows/clip_and_post.yml` cron `30 12,16 * * *` (corrected 2026-12-28)
 - **Manual trigger**: `workflow_dispatch` with `dry_run` option
 
 ## Common Issues & Fixes
