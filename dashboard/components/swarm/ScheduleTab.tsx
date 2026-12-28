@@ -50,10 +50,12 @@ export function ScheduleTab({
     }
   }, [selectedCampaignId, selectableCampaigns, onSelectCampaign]);
 
+  // Editor state intentionally re-syncs when the selected campaign changes.
   useEffect(() => {
     if (!activeCampaign) return;
     const s = activeCampaign.schedule;
     const count = Math.max(1, Math.min(10, s.uploads_per_day || 1));
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setTotalClips(Math.max(1, s.total_clips || 1));
     setDays(s.days?.length ? s.days : ["Mon", "Wed", "Fri"]);
     setUploadsPerDay(count);

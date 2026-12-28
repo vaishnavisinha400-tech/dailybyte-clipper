@@ -57,17 +57,6 @@ const roleDisplay: ReadonlyArray<{ key: AgentRole; label: string }> = [
 /* ── Fixed division labels ────────────────────────────────────────── */
 const divisionLabels: ReadonlyArray<string> = ["1", "2", "3", "4", "5", "6", "7", "8"];
 
-/* ── Division descriptions ────────────────────────────────────────── */
-const divisionDescriptions: ReadonlyArray<{ division: string; label: string }> = [
-  { division: "1", label: "Campaign Intake / Brief Parsing & Status Guard" },
-  { division: "2", label: "Source Discovery / Transcripts & Viral Moment Selection" },
-  { division: "3", label: "FFmpeg 9:16 Framing / Captions, Audio & Media QA" },
-  { division: "4", label: "Instagram Publishing / Metadata & Manual Bridge Ledger" },
-  { division: "5", label: "Unslop UI / Design System, Accessibility & SVG Telemetry" },
-  { division: "6", label: "Typecheck / CSS Audit, Git Hygiene & Vercel Deploy Ops" },
-  { division: "7", label: "CrewAI Autonomous Swarm Coordination & Task Orchestration" },
-  { division: "8", label: "Real-time Verification, Telemetry & Visual Regression Testing" },
-];
 
 /* ── Make one agent ──────────────────────────────────────────────── */
 function makeAgent(

@@ -1,36 +1,35 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# DailyByte Command Center
 
-## Getting Started
+Mobile-first dashboard for @thedailybyte__: today's slots, buffer, health,
+earnings, clips, campaigns and one-tap pipeline actions. Reads pipeline JSON
+(state, campaigns, insights, buffer, IG token state) from the GitHub repo
+server-side; missing files render as empty states.
 
-First, run the development server:
+## Environment variables (Vercel → Project → Settings → Environment Variables)
+
+| Variable | Required | Purpose |
+|---|---|---|
+| `DASHBOARD_PASSWORD` | **Yes, for controls** | Login password (min 8 chars). If unset, the site is **read-only**: viewing works, every mutation/action returns 403. |
+| `GITHUB_TOKEN` | For writes/actions | Fine-grained PAT on `vaishnavisinha400-tech/dailybyte-clipper` with **Contents: read/write** (campaign saves) and **Actions: read/write** (workflow dispatch). Server-side only, never sent to the browser. |
+| `DASHBOARD_SECRET` | Optional | Extra secret for signing session cookies. Defaults to a key derived from the password. Set it to rotate sessions without changing the password. |
+
+After adding/changing env vars, redeploy (Vercel → Deployments → ⋯ → Redeploy)
+unless GitHub auto-deploy picks up the next push.
+
+## Security model
+
+- Single-password login; HMAC-signed, httpOnly, SameSite=Lax session cookie (30 days).
+- `proxy.ts` (Next 16) gates every mutating `/api/*` route; handlers re-check auth.
+- Login rate-limited (8 attempts / 10 min / IP, per instance).
+- "Post now" additionally requires an explicit in-UI confirm + server confirm token.
+- No secrets in client code or the repo.
+
+## Develop
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+DASHBOARD_PASSWORD=dev-password npm run dev
+npm run build && npm run lint && npx tsc --noEmit
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
-
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
-
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Without `DASHBOARD_PASSWORD`, local dev is read-only by design.
