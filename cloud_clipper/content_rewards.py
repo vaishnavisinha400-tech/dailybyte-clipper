@@ -72,6 +72,17 @@ def matches_niche(campaign: Campaign, niche_keywords: list[str]) -> bool:
     )
 
 
+# Permanently excluded campaigns (Vishu, 2026-12-28): GTA / Grand Theft Auto.
+EXCLUDED_CAMPAIGN_KEYWORDS = ("gta", "grand theft auto", "grand theft")
+
+def is_excluded_campaign(campaign: Campaign) -> bool:
+    haystack = re.sub(r"[^a-z0-9]+", " ", " ".join([
+        campaign.title, campaign.description,
+        " ".join(campaign.niche_tags), " ".join(campaign.required_hashtags),
+    ]).lower()).strip()
+    padded = f" {haystack} "
+    return any(f" {kw} " in padded for kw in EXCLUDED_CAMPAIGN_KEYWORDS)
+
 def accepts_instagram(campaign: Campaign) -> bool:
     if not campaign.platforms:
         return True
@@ -221,6 +232,7 @@ def select_campaigns_for_run(
     posts_today_by_campaign: dict[str, int] | None = None,
 ) -> list[tuple[Campaign, str]]:
     """Return eligible campaigns ordered by target pinning or schedule fit."""
+    campaigns = [c for c in campaigns if not is_excluded_campaign(c)]
     effective_fallback_urls = _filter_legacy_tjr_urls(
         fallback_source_urls, fallback_enabled=fallback_enabled
     )

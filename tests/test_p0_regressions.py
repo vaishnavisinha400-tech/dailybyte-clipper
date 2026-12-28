@@ -47,3 +47,14 @@ def test_state_save_is_atomic_and_roundtrips(tmp_path):
     loaded = PipelineState.load(p)
     assert loaded.has_processed_source("s1")
     assert loaded.posted_clips[0]["submitted"] is True
+
+
+def test_gta_campaign_permanently_excluded():
+    from cloud_clipper.content_rewards import Campaign, is_excluded_campaign, select_campaigns_for_run
+    gta = Campaign(id="gta1", title="GTA VI Clipping", description="Grand Theft Auto clips",
+                   niche_tags=[], rpm_usd=1.0, source_urls=["https://example.test"], remaining_budget_usd=100, platforms=["Instagram"])
+    ok = Campaign(id="ok1", title="Tech Clipping", description="AI clips",
+                  niche_tags=[], rpm_usd=1.0, source_urls=["https://example.test"], remaining_budget_usd=100, platforms=["Instagram"])
+    assert is_excluded_campaign(gta) is True
+    assert is_excluded_campaign(ok) is False
+    assert [c.id for c, _ in select_campaigns_for_run([gta, ok])] == ["ok1"]
