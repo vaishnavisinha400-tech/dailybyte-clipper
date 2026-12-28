@@ -26,6 +26,49 @@ class ClipPlan:
     hook_title: str
     instagram_caption: str
     words: list[WordTiming]
+    scores: dict[str, float] | None = None
+    rejected_candidates: list[dict[str, Any]] | None = None
+
+
+def cap_hook_title(title: str, max_words: int = 7) -> str:
+    """Cap a hook banner at ``max_words`` words, trimming dangling punctuation."""
+    words = str(title or "").strip().split()
+    if len(words) <= max_words:
+        return " ".join(words)
+    return " ".join(words[:max_words]).rstrip(" ,;:-")
+
+
+def candidate_weighted_score(candidate: dict[str, Any]) -> float:
+    """Weighted hook/retention/share score (0-10 inputs, missing = neutral 5)."""
+    def _score(key: str) -> float:
+        try:
+            return max(0.0, min(10.0, float(candidate.get(key, 5))))
+        except (TypeError, ValueError):
+            return 5.0
+
+    return 0.45 * _score("hook_score") + 0.35 * _score("retention_score") + 0.20 * _score("share_score")
+
+
+def pick_best_candidate(data: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Pick the best of Gemini's top-3 candidates; single-candidate replies pass through."""
+    raw = data.get("candidates")
+    candidates = [c for c in raw if isinstance(c, dict) and "start_sec" in c and "end_sec" in c] if isinstance(raw, list) else []
+    if not candidates:
+        return data, []
+    ranked = sorted(candidates, key=candidate_weighted_score, reverse=True)
+    best, rejected = ranked[0], ranked[1:]
+    for cand in rejected:
+        logger.info(
+            "Rejected clip candidate %.2fs-%.2fs hook=%r weighted=%.2f",
+            float(cand.get("start_sec", 0)), float(cand.get("end_sec", 0)),
+            str(cand.get("hook_title", ""))[:60], candidate_weighted_score(cand),
+        )
+    logger.info(
+        "Selected clip candidate %.2fs-%.2fs weighted=%.2f of %d candidates",
+        float(best.get("start_sec", 0)), float(best.get("end_sec", 0)),
+        candidate_weighted_score(best), len(candidates),
+    )
+    return best, rejected
 
 
 def _parse_whisper_words(resp: Any) -> list[WordTiming]:
@@ -379,13 +422,23 @@ def _build_prompt_niche_instruction(
     return f"""You are a viral short-form video editor for @thedailybyte__. Focus: {category_instruction}
 Source video title: {title}
 
-Pick the SINGLE best contiguous segment between {min_sec} and {max_sec} seconds long.
-Return ONLY valid JSON with these exact keys:
+Pick the TOP 3 contiguous candidate segments, each between {min_sec} and {max_sec} seconds long.
+Score each candidate 0-10 for hook strength (first 2 seconds), retention (would a viewer
+watch to the end), and shareability (would a viewer send it to a friend). Be honest and
+differentiate the scores; do not give every candidate the same score.
+Return ONLY valid JSON with this exact shape:
 {{
-  "start_sec": <float>,
-  "end_sec": <float>,
-  "hook_title": "<3 to 7 word punchy title for top banner>",
-  "instagram_caption": "<2 short engaging lines + CTA + relevant hashtags>"
+  "candidates": [
+    {{
+      "start_sec": <float>,
+      "end_sec": <float>,
+      "hook_title": "<3 to 7 word punchy title for top banner>",
+      "instagram_caption": "<2 short engaging lines + CTA + relevant hashtags>",
+      "hook_score": <0-10>,
+      "retention_score": <0-10>,
+      "share_score": <0-10>
+    }}
+  ]
 }}
 """
 
@@ -401,6 +454,7 @@ def select_viral_clip(
     groq_api_key: str = "",
     niche_category: str = "tech_ai",
     gemini_model: str = "gemini-3.5-flash-lite",
+    winner_examples: list[str] | None = None,
 ) -> ClipPlan:
     """Select a niche-appropriate clip and prepare its caption and timed words."""
     transcript_text = format_transcript_chunks(words)
@@ -414,7 +468,16 @@ def select_viral_clip(
     )
     prompt = _build_prompt_niche_instruction(
         niche_category, source_title, min_sec, max_sec
-    ) + f"\nTranscript:\n{transcript_text[:28000]}\n"
+    )
+    examples = [str(e).strip() for e in (winner_examples or []) if str(e).strip()][:5]
+    if examples:
+        prompt += (
+            "\nHooks from our best-performing past reels (match this energy and "
+            "specificity; do not copy them verbatim):\n"
+            + "\n".join(f"- {example}" for example in examples)
+            + "\n"
+        )
+    prompt += f"\nTranscript:\n{transcript_text[:28000]}\n"
 
     logger.info(
         "Selecting %d-%d second clip for category '%s' from %d transcript words",
@@ -467,7 +530,7 @@ def select_viral_clip(
     else:
         raise RuntimeError("Either GEMINI_API_KEY or GROQ_API_KEY must be set.")
 
-    data = _extract_json(raw_text)
+    data, rejected = pick_best_candidate(_extract_json(raw_text))
     start_sec = max(0.0, float(data["start_sec"]))
     end_sec = float(data["end_sec"])
     if end_sec - start_sec < min_sec:
@@ -490,7 +553,7 @@ def select_viral_clip(
         for word in words
         if word.end >= start_sec and word.start <= end_sec
     ]
-    hook_title = str(data.get("hook_title", "DAILYBYTE HIGHLIGHT")).strip()[:60]
+    hook_title = cap_hook_title(str(data.get("hook_title", "DAILYBYTE HIGHLIGHT")).strip()[:60])
     logger.info(
         "Clip selected: %.2fs-%.2fs (%d words), hook=%r",
         start_sec,
@@ -504,10 +567,17 @@ def select_viral_clip(
         gemini_api_key=gemini_api_key,
         gemini_model=gemini_model,
     )
+    scores = {
+        key: float(data[key])
+        for key in ("hook_score", "retention_score", "share_score")
+        if isinstance(data.get(key), (int, float))
+    } or None
     return ClipPlan(
         start_sec=start_sec,
         end_sec=end_sec,
         hook_title=hook_title,
         instagram_caption=caption,
         words=clip_words,
+        scores=scores,
+        rejected_candidates=rejected or None,
     )

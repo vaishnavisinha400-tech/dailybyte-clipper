@@ -54,9 +54,12 @@ from cloud_clipper.gdrive_source import (
 from cloud_clipper.instagram_publisher import InstagramPublisher
 from cloud_clipper.notifier import DiscordNotifier
 from cloud_clipper import buffer_queue
+from cloud_clipper.insights import load_insights, winner_hook_examples
+from cloud_clipper.phash import find_near_duplicate, frame_phash
 from cloud_clipper.state import PipelineState
 from cloud_clipper.storage_github import GitHubReleaseStorage
-from cloud_clipper.video_editor import render_vertical_reel
+from cloud_clipper.video_editor import render_vertical_reel, select_cover_offset_ms
+from cloud_clipper.youtube_uploader import upload_short, youtube_configured
 
 logging.basicConfig(
     level=logging.INFO,
@@ -154,6 +157,61 @@ def _overlay_background_audio(reel_path, work_dir):
     except Exception as exc:
         logger.warning("Background audio overlay failed (%s); publishing original reel", type(exc).__name__)
         return reel_path
+
+def ensure_disclosure(caption: str, campaign, config: Config) -> str:
+    """Append the brief/config ad disclosure once (Content Rewards terms)."""
+    disclosure = (getattr(campaign, "disclosure", "") or config.campaign_disclosure or "").strip()
+    if not disclosure:
+        return caption
+    if disclosure.lower() in caption.lower():
+        return caption
+    return f"{caption.rstrip()}\n\n{disclosure}".strip()
+
+
+def pinned_comment_question(hook_title: str, campaign_title: str = "") -> str:
+    """A genuine discussion question for the pinned comment (no bait)."""
+    hook = (hook_title or "").strip().rstrip(".!?")
+    if hook:
+        return f"\u201c{hook}\u201d \u2014 agree or disagree? Tell us why \U0001f447"
+    return "What did you think of this one? Tell us below \U0001f447"
+
+
+def _post_pinned_comment(config: Config, publisher, media_id: str, hook_title: str) -> None:
+    """Best-effort pinned question comment; never fails the post."""
+    if not config.pinned_comment or not media_id:
+        return
+    try:
+        comment_id = publisher.post_comment(media_id, pinned_comment_question(hook_title))
+        if comment_id:
+            publisher.pin_comment(comment_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Pinned comment failed (non-fatal): %s", type(exc).__name__)
+
+
+def _winner_examples(config: Config) -> list[str]:
+    try:
+        return winner_hook_examples(load_insights(config.insights_path))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Winner-hook load failed (%s); continuing without", type(exc).__name__)
+        return []
+
+
+def _youtube_cross_post(config: Config, state: PipelineState, reel_path, plan, caption: str) -> str:
+    """Gated YouTube Shorts cross-post with a daily quota cap. Returns video id or ''."""
+    if not youtube_configured():
+        return ""
+    from cloud_clipper.state import utc_today
+
+    today = utc_today()
+    uploaded_today = sum(
+        1 for c in state.posted_clips
+        if c.get("date") == today and c.get("youtube_video_id")
+    )
+    if uploaded_today >= config.yt_max_uploads_per_day:
+        logger.info("YouTube daily upload cap reached (%d); skipping cross-post", uploaded_today)
+        return ""
+    return upload_short(Path(reel_path), title=plan.hook_title, description=caption) or ""
+
 
 def _try_resolve_gdrive_candidates(folder_id: str) -> tuple[list[tuple[str, ResolvedSource]], dict[str, tuple[object, DriveVideoItem]]]:
     """Discover Drive videos recursively (including shortcuts); returns empty on failure."""
@@ -461,11 +519,15 @@ def _publish_buffered_clip(config, state, cr_client, notifier, *, reason: str) -
         graph_version=config.ig_graph_version,
     )
     try:
-        reel_permalink = publisher.publish_reel(video_url=entry["video_url"], caption=entry.get("caption", ""))
+        reel_permalink, media_id = publisher.publish_reel_with_id(
+            video_url=entry["video_url"], caption=entry.get("caption", ""),
+            thumb_offset_ms=entry.get("thumb_offset_ms"),
+        )
     except Exception:
         state.mark_slot(slot_key, status="failed")
         state.save(config.state_path)
         raise
+    _post_pinned_comment(config, publisher, media_id, entry.get("hook_title", ""))
     submitted = False
     try:
         submitted = _submit_with_retry(
@@ -485,6 +547,11 @@ def _publish_buffered_clip(config, state, cr_client, notifier, *, reason: str) -
         submitted=submitted,
         slot_key=slot_key,
         cr_campaign_id=entry.get("cr_campaign_id", ""),
+        hook_title=entry.get("hook_title", ""),
+        clip_duration_sec=float(entry.get("clip_duration_sec", 0) or 0),
+        slot_label=_current_slot(config)[1],
+        media_id=media_id,
+        phash_value=entry.get("phash"),
     )
     state.save(config.state_path)
     buffer_queue.mark_consumed(config.buffer_queue_path, entry["video_url"])
@@ -538,6 +605,7 @@ def _prepare_buffer(config, state, campaign, campaign_source, candidate_pool, gd
                 gemini_model=config.gemini_model,
                 groq_api_key=config.groq_api_key,
                 niche_category=niche_category,
+                winner_examples=_winner_examples(config),
             )
             reel_path = work_dir / f"reel_{downloaded.source_id}_{uuid.uuid4().hex[:6]}.mp4"
             render_vertical_reel(
@@ -545,13 +613,21 @@ def _prepare_buffer(config, state, campaign, campaign_source, candidate_pool, gd
                 watermark_url=campaign.watermark_url,
             )
             reel_path = _overlay_background_audio(reel_path, work_dir)
+            clip_duration = max(1.0, plan.end_sec - plan.start_sec)
+            phash_value = frame_phash(reel_path)
+            if find_near_duplicate(phash_value, state.clip_hashes) is not None:
+                logger.warning("Buffer candidate %s is a near-duplicate moment; skipping", downloaded.source_id)
+                if downloaded.source_id not in state.processed_sources:
+                    state.processed_sources.append(downloaded.source_id)
+                continue
+            thumb_offset_ms = select_cover_offset_ms(reel_path, clip_duration)
             storage = GitHubReleaseStorage(repo=config.github_repository, token=config.github_token)
             tag_name = f"buffer-reel-{downloaded.source_id}-{uuid.uuid4().hex[:6]}"
             public_video_url, release_id, _ = storage.upload_mp4(reel_path, tag_name)
             buffer_queue.enqueue(
                 config.buffer_queue_path,
                 video_url=public_video_url,
-                caption=plan.instagram_caption,
+                caption=ensure_disclosure(plan.instagram_caption, campaign, config),
                 campaign_id=campaign.id,
                 cr_campaign_id=campaign.cr_id or "",
                 campaign_title=campaign.title,
@@ -559,6 +635,9 @@ def _prepare_buffer(config, state, campaign, campaign_source, candidate_pool, gd
                 hook_title=plan.hook_title,
                 release_id=release_id,
                 release_tag=tag_name,
+                clip_duration_sec=clip_duration,
+                phash_value=phash_value,
+                thumb_offset_ms=thumb_offset_ms,
             )
             if downloaded.source_id not in state.processed_sources:
                 state.processed_sources.append(downloaded.source_id)
@@ -833,6 +912,7 @@ def run_pipeline(config: Config) -> int:
             gemini_model=config.gemini_model,
             groq_api_key=config.groq_api_key,
             niche_category=niche_category,
+            winner_examples=_winner_examples(config),
         )
 
         reel_path = work_dir / f"reel_{downloaded.source_id}_{uuid.uuid4().hex[:6]}.mp4"
@@ -845,6 +925,15 @@ def run_pipeline(config: Config) -> int:
         )
 
         reel_path = _overlay_background_audio(reel_path, work_dir)
+        clip_duration = max(1.0, plan.end_sec - plan.start_sec)
+        phash_value = frame_phash(reel_path)
+        if find_near_duplicate(phash_value, state.clip_hashes) is not None:
+            if downloaded.source_id not in state.processed_sources:
+                state.processed_sources.append(downloaded.source_id)
+                state.save(config.state_path)
+            raise RuntimeError("near-duplicate moment (perceptual hash); using buffer fallback")
+        thumb_offset_ms = select_cover_offset_ms(reel_path, clip_duration)
+        caption = ensure_disclosure(plan.instagram_caption, selected_campaign, config)
 
         storage = GitHubReleaseStorage(
             repo=config.github_repository,
@@ -878,9 +967,10 @@ def run_pipeline(config: Config) -> int:
     state.save(config.state_path)
     try:
         logger.info("Publishing Reel to Instagram")
-        reel_permalink = publisher.publish_reel(
+        reel_permalink, media_id = publisher.publish_reel_with_id(
             video_url=public_video_url,
-            caption=plan.instagram_caption,
+            caption=caption,
+            thumb_offset_ms=thumb_offset_ms,
         )
     except Exception:
         state.mark_slot(slot_key, status="failed")
@@ -891,6 +981,9 @@ def run_pipeline(config: Config) -> int:
             storage.delete_release(release_id, tag_name)
         except Exception as cleanup_exc:
             logger.warning("Failed to delete temporary GitHub Release %s: %s", tag_name, cleanup_exc)
+
+    _post_pinned_comment(config, publisher, media_id, plan.hook_title)
+    youtube_video_id = _youtube_cross_post(config, state, reel_path, plan, caption)
 
     submitted = False
     # Verify Reel is live before submitting
@@ -944,6 +1037,12 @@ def run_pipeline(config: Config) -> int:
         submitted=submitted,
         slot_key=slot_key,
         cr_campaign_id=selected_campaign.cr_id or "",
+        hook_title=plan.hook_title,
+        clip_duration_sec=clip_duration,
+        slot_label=_current_slot(config)[1],
+        media_id=media_id,
+        phash_value=phash_value,
+        youtube_video_id=youtube_video_id,
     )
     state.save(config.state_path)
 

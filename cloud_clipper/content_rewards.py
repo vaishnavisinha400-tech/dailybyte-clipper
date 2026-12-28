@@ -44,6 +44,7 @@ class Campaign:
     timezone_name: str = "Asia/Kolkata"
     clips_per_day: int = 1
     cr_id: str = ""  # real Content Rewards campaign UUID, if known
+    disclosure: str = ""  # brief-required ad disclosure, e.g. "#ad" ("" = use config default)
 
     @property
     def rpm_label(self) -> str:
@@ -173,6 +174,7 @@ def _load_fallback_campaigns_from_json(path: Path | None = None) -> list[Campaig
                 time_slots=time_slots,
                 timezone_name=str(schedule.get("timezone") or "Asia/Kolkata"),
                 clips_per_day=int(schedule.get("clips_per_day") or 1),
+                disclosure=str(item.get("disclosure") or rules.get("disclosure") or ""),
             )
         )
     logger.info("Loaded %d active fallback campaigns from %s", len(campaigns), campaigns_path)
@@ -240,7 +242,11 @@ def select_campaigns_for_run(
     posts_today_by_campaign: dict[str, int] | None = None,
 ) -> list[tuple[Campaign, str]]:
     """Return eligible campaigns ordered by target pinning or schedule fit."""
-    campaigns = [c for c in campaigns if not is_excluded_campaign(c)]
+    campaigns = [
+        c for c in campaigns
+        if not is_excluded_campaign(c)
+        and str(getattr(c, "status", "active")).lower() in ("active", "")
+    ]
     effective_fallback_urls = _filter_legacy_tjr_urls(
         fallback_source_urls, fallback_enabled=fallback_enabled
     )
@@ -499,6 +505,7 @@ class ContentRewardsClient:
                     required_hashtags=list(item.get("required_hashtags") or item.get("hashtags") or []),
                     watermark_url=item.get("watermark_url") or item.get("watermarkUrl"),
                     platforms=list(item.get("platforms") or []),
+                    disclosure=str(item.get("disclosure") or ""),
                 )
             )
         return campaigns

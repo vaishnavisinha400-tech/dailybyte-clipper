@@ -138,9 +138,15 @@ def test_publish_buffered_clip_posts_and_consumes(tmp_path: Path, monkeypatch) -
         def __init__(self, **kwargs):
             pass
 
-        def publish_reel(self, *, video_url, caption):
+        def publish_reel_with_id(self, *, video_url, caption, thumb_offset_ms=None):
             published["video_url"] = video_url
-            return "https://www.instagram.com/reel/EEE/"
+            return "https://www.instagram.com/reel/EEE/", "media-eee"
+
+        def post_comment(self, media_id, message):
+            return "comment-1"
+
+        def pin_comment(self, comment_id):
+            return True
 
     monkeypatch.setattr(main, "InstagramPublisher", FakePublisher)
     monkeypatch.setattr(main, "_submit_with_retry", lambda *a, **kw: True)

@@ -116,5 +116,13 @@ class Config:
     slot_label: str = os.getenv("PIPELINE_SLOT", "").strip()  # e.g. "18:00"; auto-detected if empty
     prepare_buffer_count: int = int(os.getenv("PREPARE_BUFFER_COUNT", "0"))
 
+    # Phases 2-4
+    insights_path: str = os.getenv("INSIGHTS_PATH", "data/insights.json")
+    pinned_comment: bool = os.getenv("PINNED_COMMENT", "true").strip().lower() in ("1", "true", "yes")
+    # Ad disclosure appended to campaign captions (Content Rewards terms).
+    # Set CAMPAIGN_DISCLOSURE="" to disable, or override the wording.
+    campaign_disclosure: str = os.getenv("CAMPAIGN_DISCLOSURE", "#ad")
+    yt_max_uploads_per_day: int = int(os.getenv("YT_MAX_UPLOADS_PER_DAY", "2"))
+
     # Execution mode
     dry_run: bool = os.getenv("DRY_RUN", "false").lower() in ("1", "true", "yes")

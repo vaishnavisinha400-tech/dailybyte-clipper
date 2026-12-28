@@ -20,6 +20,7 @@ class PipelineState:
     daily_post_counts: dict[str, int] = field(default_factory=dict)
     # Idempotency ledger: slot_key -> {status, campaign_id, reel_permalink, submitted, updated_at}
     slot_ledger: dict[str, dict[str, Any]] = field(default_factory=dict)
+    clip_hashes: list[int] = field(default_factory=list)  # perceptual hashes of posted reels
 
     @classmethod
     def load(cls, path: str | Path) -> "PipelineState":
@@ -32,6 +33,7 @@ class PipelineState:
             posted_clips=list(data.get("posted_clips", [])),
             daily_post_counts=dict(data.get("daily_post_counts", {})),
             slot_ledger=dict(data.get("slot_ledger", {})),
+            clip_hashes=[int(h) for h in data.get("clip_hashes", []) if str(h).lstrip("-").isdigit()],
         )
 
     def save(self, path: str | Path) -> None:
@@ -42,6 +44,7 @@ class PipelineState:
             "posted_clips": self.posted_clips[-500:],
             "daily_post_counts": self.daily_post_counts,
             "slot_ledger": self.slot_ledger,
+            "clip_hashes": self.clip_hashes[-500:],
         }
         tmp = p.with_suffix(p.suffix + ".tmp")
         tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
@@ -145,6 +148,12 @@ class PipelineState:
         day: str | None = None,
         slot_key: str = "",
         cr_campaign_id: str = "",
+        hook_title: str = "",
+        clip_duration_sec: float = 0.0,
+        slot_label: str = "",
+        media_id: str = "",
+        phash_value: int | None = None,
+        youtube_video_id: str = "",
     ) -> None:
         # Idempotent: the same slot/permalink is never counted twice.
         if reel_permalink and any(
@@ -169,8 +178,16 @@ class PipelineState:
                 "slot_key": slot_key,
                 "cr_campaign_id": cr_campaign_id,
                 "submit_attempts": 0 if submitted else 1,
+                "hook_title": hook_title,
+                "clip_duration_sec": round(float(clip_duration_sec or 0), 2),
+                "slot_label": slot_label,
+                "media_id": media_id,
+                "phash": phash_value,
+                "youtube_video_id": youtube_video_id,
             }
         )
+        if phash_value is not None and phash_value not in self.clip_hashes:
+            self.clip_hashes.append(int(phash_value))
         if slot_key:
             self.mark_slot(
                 slot_key, status="published", reel_permalink=reel_permalink, submitted=submitted

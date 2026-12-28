@@ -50,6 +50,9 @@ def enqueue(
     hook_title: str = "",
     release_id: int | None = None,
     release_tag: str = "",
+    clip_duration_sec: float = 0.0,
+    phash_value: int | None = None,
+    thumb_offset_ms: int | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     entries = load_buffer(path)
@@ -63,6 +66,9 @@ def enqueue(
         "hook_title": hook_title,
         "release_id": release_id,
         "release_tag": release_tag,
+        "clip_duration_sec": round(float(clip_duration_sec or 0), 2),
+        "phash": phash_value,
+        "thumb_offset_ms": thumb_offset_ms,
         "status": "ready",
         "created_at": (now or _now()).isoformat(),
     }

@@ -41,17 +41,32 @@ class InstagramPublisher:
         self.access_token = access_token
         self.base_url = f"{graph_base}/{graph_version}"
 
-    def publish_reel(self, *, video_url: str, caption: str) -> str:
-        """Create a Reels container, wait for processing, publish, and return the Reel permalink."""
+    def publish_reel(self, *, video_url: str, caption: str, thumb_offset_ms: int | None = None) -> str:
+        permalink, _media_id = self.publish_reel_with_id(
+            video_url=video_url, caption=caption, thumb_offset_ms=thumb_offset_ms
+        )
+        return permalink
+
+    def publish_reel_with_id(
+        self, *, video_url: str, caption: str, thumb_offset_ms: int | None = None
+    ) -> tuple[str, str]:
+        """Create a Reels container, wait for processing, publish.
+
+        Returns (permalink, media_id). ``thumb_offset_ms`` selects the cover
+        frame (Graph API ``thumb_offset``); omitted when not provided.
+        """
+        container: dict[str, str] = {
+            "media_type": "REELS",
+            "video_url": video_url,
+            "caption": caption,
+            "share_to_feed": "true",
+            "access_token": self.access_token,
+        }
+        if thumb_offset_ms is not None and thumb_offset_ms >= 0:
+            container["thumb_offset"] = str(int(thumb_offset_ms))
         create_resp = requests.post(
             f"{self.base_url}/{self.ig_user_id}/media",
-            data={
-                "media_type": "REELS",
-                "video_url": video_url,
-                "caption": caption,
-                "share_to_feed": "true",
-                "access_token": self.access_token,
-            },
+            data=container,
             timeout=30,
         )
         _raise_with_body(create_resp, "Instagram media container creation")
@@ -101,4 +116,36 @@ class InstagramPublisher:
         meta_resp.raise_for_status()
         permalink = meta_resp.json().get("permalink", "")
         logger.info("Published Instagram Reel %s (%s)", media_id, permalink)
-        return permalink
+        return permalink, str(media_id)
+
+    def post_comment(self, media_id: str, message: str) -> str | None:
+        """Post a comment on a published reel; returns comment id or None.
+
+        Fully graceful: any API/permission failure logs and returns None so
+        a comment problem can never fail a published post.
+        """
+        try:
+            resp = requests.post(
+                f"{self.base_url}/{media_id}/comments",
+                data={"message": message, "access_token": self.access_token},
+                timeout=20,
+            )
+            _raise_with_body(resp, "Instagram comment")
+            return str(resp.json().get("id", "")) or None
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Pinned-comment post failed (non-fatal): %s", exc)
+            return None
+
+    def pin_comment(self, comment_id: str) -> bool:
+        """Best-effort pin; the Graph API may not permit it for all accounts."""
+        try:
+            resp = requests.post(
+                f"{self.base_url}/{comment_id}",
+                data={"is_pinned": "true", "access_token": self.access_token},
+                timeout=20,
+            )
+            _raise_with_body(resp, "Instagram comment pin")
+            return True
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Comment pin not permitted/failed (non-fatal): %s", exc)
+            return False

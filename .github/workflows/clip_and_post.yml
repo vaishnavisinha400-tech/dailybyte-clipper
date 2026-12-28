@@ -145,6 +145,12 @@ jobs:
           GDRIVE_SOURCE_FOLDER_ID: ${{ vars.GDRIVE_SOURCE_FOLDER_ID || '' }}
           GDRIVE_SERVICE_ACCOUNT_JSON: ${{ secrets.GDRIVE_SERVICE_ACCOUNT_JSON }}
           GH_TOKEN: ${{ secrets.REPO_SECRETS_TOKEN }}
+          # Phase 4 YouTube Shorts cross-post (optional; skipped if unset)
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID || '' }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET || '' }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN || '' }}
+          PINNED_COMMENT: ${{ vars.PINNED_COMMENT || 'true' }}
+          CAMPAIGN_DISCLOSURE: ${{ vars.CAMPAIGN_DISCLOSURE || '#ad' }}
         run: |
           if [ "${{ github.event.schedule }}" = "30 6 * * *" ]; then
             python -m cloud_clipper.main --prepare-buffer 2
