@@ -1,0 +1,54 @@
+name: CI (tests)
+
+# Free regression gate: runs the unit suite on every push/PR.
+# No secrets, no posting, no production calls.
+
+on:
+  push:
+    branches: [main, "phase1-*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: "requirements-cloud.txt"
+
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements-cloud.txt pytest-asyncio
+
+      - name: Validate workflow YAML
+        run: |
+          python - <<'PY'
+          import glob, sys
+          try:
+              import yaml
+          except ImportError:
+              print("PyYAML unavailable; skipping YAML validation")
+              sys.exit(0)
+          for path in sorted(glob.glob(".github/workflows/*.yml")):
+              with open(path, encoding="utf-8") as fh:
+                  yaml.safe_load(fh)
+              print(f"OK {path}")
+          PY
+
+      - name: Run test suite
+        run: python -m pytest tests/ -q

@@ -250,7 +250,7 @@ def test_probe_streams_logs_default_selector_and_returns_capped_mp4(monkeypatch,
     )
     assert downloader._probe_streams("https://www.youtube.com/watch?v=5gB_xiugdMg") == "399"
     assert "default mp4 selector: 401+251" in caplog.text
-    assert "will retry with the 399 mp4 selector" in caplog.text
+    assert "format 399 is available, using it" in caplog.text
 
 
 def test_kick_resolution_uses_videos_api_and_vod_urls(monkeypatch) -> None:
@@ -476,6 +476,7 @@ def test_run_pipeline_falls_back_across_source_urls_when_download_blocked(
             "https://www.youtube.com/@TJRTrades",
             "https://kick.com/tjr",
         ],
+        fallback_campaign_tjr=True,
     )
 
     with pytest.raises(RuntimeError, match="stop after download"):
@@ -600,6 +601,7 @@ def test_run_pipeline_uses_fallback_after_discovery_error_in_dry_run(
         work_dir=str(tmp_path / "work"),
         dry_run=True,
         target_campaign_source_urls=["https://youtube.com/@TJRTrades"],
+        fallback_campaign_tjr=True,
     )
 
     assert run_pipeline(config) == 0

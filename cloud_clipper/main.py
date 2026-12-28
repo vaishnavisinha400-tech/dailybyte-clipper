@@ -53,6 +53,7 @@ from cloud_clipper.gdrive_source import (
 )
 from cloud_clipper.instagram_publisher import InstagramPublisher
 from cloud_clipper.notifier import DiscordNotifier
+from cloud_clipper import buffer_queue
 from cloud_clipper.state import PipelineState
 from cloud_clipper.storage_github import GitHubReleaseStorage
 from cloud_clipper.video_editor import render_vertical_reel
@@ -393,6 +394,185 @@ def _format_alert_campaign_label(campaign, campaign_source: str) -> str:
         return f"Unverified / Fallback{suffix}"
     return title or cid or "Unassigned Campaign"
 
+
+def _current_slot(config: Config) -> tuple[str, str]:
+    """Return (IST date, slot label) for idempotency keys. Slots: 18:00/22:00 IST."""
+    from datetime import datetime, timedelta, timezone
+
+    ist = datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)
+    label = config.slot_label or ("18:00" if ist.hour < 20 else "22:00")
+    return ist.strftime("%Y-%m-%d"), label
+
+
+def _slot_key(config: Config, campaign_id: str) -> str:
+    day, label = _current_slot(config)
+    return f"{day}T{label}IST:{campaign_id}"
+
+
+def _reconcile_pending_submissions(state, cr_client, config, notifier) -> None:
+    """Retry Content Rewards submission for recently posted, unsubmitted clips."""
+    if config.dry_run or config.prepare_buffer_count:
+        return
+    pending = state.pending_submissions()
+    if not pending:
+        return
+    logger.info("Reconciling %d pending Content Rewards submission(s)", len(pending))
+    changed = False
+    for clip in pending[:3]:
+        cr_id = clip.get("cr_campaign_id") or clip.get("campaign_id", "")
+        clip["submit_attempts"] = int(clip.get("submit_attempts", 0)) + 1
+        changed = True
+        try:
+            if _submit_with_retry(cr_client, cr_id, clip["reel_permalink"], max_retries=1):
+                state.mark_submitted(clip["reel_permalink"])
+                logger.info("Reconciled submission for %s", clip["reel_permalink"])
+        except Exception as exc:  # noqa: BLE001 - retry next run; alert once attempts exhaust
+            logger.warning("Pending submission retry failed for %s: %s", clip["reel_permalink"], exc)
+            if int(clip["submit_attempts"]) >= 5:
+                notifier.notify_error(
+                    "Content Rewards Submission Still Failing",
+                    f"Reel {clip['reel_permalink']} could not be auto-submitted after "
+                    f"{clip['submit_attempts']} attempts. Please submit manually.",
+                )
+    if changed:
+        state.save(config.state_path)
+
+
+def _publish_buffered_clip(config, state, cr_client, notifier, *, reason: str) -> int | None:
+    """Post a pre-rendered buffer clip when the fresh path fails.
+
+    Returns 0 on success/skip, None when no buffer clip is available.
+    """
+    entry = buffer_queue.peek_ready(config.buffer_queue_path)
+    if not entry:
+        logger.warning("No ready buffer clip available (%s)", reason)
+        return None
+    slot_key = _slot_key(config, entry.get("campaign_id", "buffer"))
+    existing = state.claim_slot(slot_key, campaign_id=entry.get("campaign_id", ""))
+    if existing:
+        logger.info("Slot %s already published (%s); skipping buffer post", slot_key, existing.get("reel_permalink"))
+        buffer_queue.mark_consumed(config.buffer_queue_path, entry["video_url"])
+        return 0
+    state.save(config.state_path)
+    logger.warning("Fresh path failed (%s); publishing buffer clip for campaign %s", reason, entry.get("campaign_title") or entry.get("campaign_id"))
+    publisher = InstagramPublisher(
+        ig_user_id=config.ig_user_id,
+        access_token=config.ig_access_token,
+        graph_version=config.ig_graph_version,
+    )
+    try:
+        reel_permalink = publisher.publish_reel(video_url=entry["video_url"], caption=entry.get("caption", ""))
+    except Exception:
+        state.mark_slot(slot_key, status="failed")
+        state.save(config.state_path)
+        raise
+    submitted = False
+    try:
+        submitted = _submit_with_retry(
+            cr_client, entry.get("cr_campaign_id") or entry.get("campaign_id", ""), reel_permalink
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Buffer clip auto-submit failed: %s", exc)
+        notifier.notify_error(
+            "Manual Content Rewards Submission Needed",
+            f"Buffer Reel published at {reel_permalink}, but auto-submit failed: {exc}",
+        )
+    state.record_post(
+        source_id=entry.get("source_id", ""),
+        campaign_id=entry.get("campaign_id", ""),
+        campaign_title=entry.get("campaign_title", ""),
+        reel_permalink=reel_permalink,
+        submitted=submitted,
+        slot_key=slot_key,
+        cr_campaign_id=entry.get("cr_campaign_id", ""),
+    )
+    state.save(config.state_path)
+    buffer_queue.mark_consumed(config.buffer_queue_path, entry["video_url"])
+    if entry.get("release_id") and entry.get("release_tag"):
+        try:
+            GitHubReleaseStorage(repo=config.github_repository, token=config.github_token).delete_release(
+                int(entry["release_id"]), entry["release_tag"]
+            )
+        except Exception as cleanup_exc:  # noqa: BLE001
+            logger.warning("Failed to delete buffer GitHub Release %s: %s", entry["release_tag"], cleanup_exc)
+    notifier.notify_success(
+        campaign_title=entry.get("campaign_title", ""),
+        hook_title=entry.get("hook_title", "Buffer clip"),
+        reel_permalink=reel_permalink,
+        submitted=submitted,
+        rpm_label="buffer",
+    )
+    return 0
+
+
+
+def _prepare_buffer(config, state, campaign, campaign_source, candidate_pool, gdrive_items_by_id, warn_youtube_auth) -> int:
+    """Pre-render up to N clips into the ready-clip buffer; never posts."""
+    work_dir = Path(config.work_dir)
+    niche_category = _determine_niche_category(
+        campaign.required_hashtags,
+        [*campaign.niche_tags, campaign.title, campaign.description],
+    )
+    prepared = 0
+    for source_url, candidate in candidate_pool:
+        if prepared >= config.prepare_buffer_count:
+            break
+        try:
+            if candidate.video_id in gdrive_items_by_id:
+                service, item = gdrive_items_by_id[candidate.video_id]
+                downloaded = download_drive_video(service, item, work_dir)
+            else:
+                downloaded = download_source(
+                    source_url, work_dir,
+                    max_duration_seconds=config.max_source_duration_seconds,
+                    resolved=candidate,
+                )
+            words = transcribe_with_groq(downloaded.audio_path, config.groq_api_key)
+            plan = select_viral_clip(
+                words,
+                source_title=downloaded.title,
+                required_hashtags=campaign.required_hashtags,
+                min_sec=config.min_clip_seconds,
+                max_sec=config.max_clip_seconds,
+                gemini_api_key=config.gemini_api_key,
+                gemini_model=config.gemini_model,
+                groq_api_key=config.groq_api_key,
+                niche_category=niche_category,
+            )
+            reel_path = work_dir / f"reel_{downloaded.source_id}_{uuid.uuid4().hex[:6]}.mp4"
+            render_vertical_reel(
+                downloaded.video_path, plan, reel_path,
+                watermark_url=campaign.watermark_url,
+            )
+            reel_path = _overlay_background_audio(reel_path, work_dir)
+            storage = GitHubReleaseStorage(repo=config.github_repository, token=config.github_token)
+            tag_name = f"buffer-reel-{downloaded.source_id}-{uuid.uuid4().hex[:6]}"
+            public_video_url, release_id, _ = storage.upload_mp4(reel_path, tag_name)
+            buffer_queue.enqueue(
+                config.buffer_queue_path,
+                video_url=public_video_url,
+                caption=plan.instagram_caption,
+                campaign_id=campaign.id,
+                cr_campaign_id=campaign.cr_id or "",
+                campaign_title=campaign.title,
+                source_id=downloaded.source_id,
+                hook_title=plan.hook_title,
+                release_id=release_id,
+                release_tag=tag_name,
+            )
+            if downloaded.source_id not in state.processed_sources:
+                state.processed_sources.append(downloaded.source_id)
+            prepared += 1
+            logger.info("Buffered clip %d/%d for campaign %s (%s)", prepared, config.prepare_buffer_count, campaign.id, plan.hook_title)
+        except Exception as exc:  # noqa: BLE001 - try next candidate
+            warn_youtube_auth(source_url, exc)
+            logger.warning("Buffer preparation failed for %s (%s); trying next candidate", candidate.video_id, type(exc).__name__)
+    buffer_queue.prune(config.buffer_queue_path)
+    state.save(config.state_path)
+    logger.info("Buffer preparation complete: %d clip(s) queued", prepared)
+    return 0 if prepared else 1
+
+
 def run_pipeline(config: Config) -> int:
     notifier = DiscordNotifier(config.discord_webhook_url)
     warn_youtube_auth = _make_youtube_auth_warn_handler(notifier, config)
@@ -407,7 +587,7 @@ def run_pipeline(config: Config) -> int:
         len(config.niche_keywords),
     )
 
-    if posts_today >= config.max_posts_per_day:
+    if not config.prepare_buffer_count and posts_today >= config.max_posts_per_day:
         logger.info(
             "Daily limit reached (%d/%d posts today). Skipping.",
             state.posts_today(),
@@ -449,6 +629,8 @@ def run_pipeline(config: Config) -> int:
     # Update client with valid auth headers if we have a session
     if session_data:
         cr_client.update_auth(headers=session_data.headers)
+
+    _reconcile_pending_submissions(state, cr_client, config, notifier)
 
     try:
         campaigns = cr_client.fetch_active_campaigns()
@@ -532,6 +714,12 @@ def run_pipeline(config: Config) -> int:
             break
 
     if not selected_campaign or not selected_resolved or not selected_source_url:
+        if not config.dry_run and not config.prepare_buffer_count:
+            buffered = _publish_buffered_clip(
+                config, state, cr_client, notifier, reason="no unprocessed source resolved"
+            )
+            if buffered is not None:
+                return buffered
         first_campaign, first_source = eligible_campaigns[0]
         msg = f"No unprocessed source video could be resolved for campaign '{_format_alert_campaign_label(first_campaign, first_source)}'."
         logger.info(msg)
@@ -554,6 +742,21 @@ def run_pipeline(config: Config) -> int:
             selected_campaign.title,
             selected_campaign.rpm_label,
             campaign_source,
+        )
+        return 0
+
+    if config.prepare_buffer_count:
+        return _prepare_buffer(
+            config, state, selected_campaign, campaign_source,
+            candidate_pool, gdrive_items_by_id, warn_youtube_auth,
+        )
+
+    slot_key = _slot_key(config, selected_campaign.id)
+    existing_slot = state.slot_record(slot_key)
+    if existing_slot and existing_slot.get("status") == "published":
+        logger.info(
+            "Slot %s already published (%s); skipping duplicate post",
+            slot_key, existing_slot.get("reel_permalink"),
         )
         return 0
 
@@ -598,6 +801,11 @@ def run_pipeline(config: Config) -> int:
                     candidate.video_id,
                     _source_resolution_error_label(exc),
                 )
+                buffered = _publish_buffered_clip(
+                    config, state, cr_client, notifier, reason="all candidate downloads failed"
+                )
+                if buffered is not None:
+                    return buffered
                 raise
             logger.warning(
                 "Could not download source %s (%s); trying the next candidate",
@@ -612,50 +820,72 @@ def run_pipeline(config: Config) -> int:
         )
 
     logger.info("Source downloaded: %s (%s)", downloaded.title, downloaded.source_id)
-    words = transcribe_with_groq(downloaded.audio_path, config.groq_api_key)
+    try:
+        words = transcribe_with_groq(downloaded.audio_path, config.groq_api_key)
 
-    plan = select_viral_clip(
-        words,
-        source_title=downloaded.title,
-        required_hashtags=selected_campaign.required_hashtags,
-        min_sec=config.min_clip_seconds,
-        max_sec=config.max_clip_seconds,
-        gemini_api_key=config.gemini_api_key,
-        gemini_model=config.gemini_model,
-        groq_api_key=config.groq_api_key,
-        niche_category=niche_category,
-    )
+        plan = select_viral_clip(
+            words,
+            source_title=downloaded.title,
+            required_hashtags=selected_campaign.required_hashtags,
+            min_sec=config.min_clip_seconds,
+            max_sec=config.max_clip_seconds,
+            gemini_api_key=config.gemini_api_key,
+            gemini_model=config.gemini_model,
+            groq_api_key=config.groq_api_key,
+            niche_category=niche_category,
+        )
 
-    reel_path = work_dir / f"reel_{downloaded.source_id}_{uuid.uuid4().hex[:6]}.mp4"
-    logger.info("Rendering selected clip (%s) to %s", niche_category, reel_path)
-    render_vertical_reel(
-        downloaded.video_path,
-        plan,
-        reel_path,
-        watermark_url=selected_campaign.watermark_url,
-    )
+        reel_path = work_dir / f"reel_{downloaded.source_id}_{uuid.uuid4().hex[:6]}.mp4"
+        logger.info("Rendering selected clip (%s) to %s", niche_category, reel_path)
+        render_vertical_reel(
+            downloaded.video_path,
+            plan,
+            reel_path,
+            watermark_url=selected_campaign.watermark_url,
+        )
 
-    reel_path = _overlay_background_audio(reel_path, work_dir)
+        reel_path = _overlay_background_audio(reel_path, work_dir)
 
-    storage = GitHubReleaseStorage(
-        repo=config.github_repository,
-        token=config.github_token,
-    )
-    tag_name = f"temp-reel-{downloaded.source_id}-{uuid.uuid4().hex[:6]}"
-    public_video_url, release_id, _ = storage.upload_mp4(reel_path, tag_name)
-    logger.info("Temporary Reel hosted in GitHub Release %s", tag_name)
+        storage = GitHubReleaseStorage(
+            repo=config.github_repository,
+            token=config.github_token,
+        )
+        tag_name = f"temp-reel-{downloaded.source_id}-{uuid.uuid4().hex[:6]}"
+        public_video_url, release_id, _ = storage.upload_mp4(reel_path, tag_name)
+        logger.info("Temporary Reel hosted in GitHub Release %s", tag_name)
+    except Exception as exc:  # noqa: BLE001 - buffer fallback before giving up the slot
+        logger.error("Transcribe/render/upload failed (%s)", type(exc).__name__)
+        buffered = _publish_buffered_clip(
+            config, state, cr_client, notifier, reason="transcribe/render/upload failed"
+        )
+        if buffered is not None:
+            return buffered
+        raise
 
     publisher = InstagramPublisher(
         ig_user_id=config.ig_user_id,
         access_token=config.ig_access_token,
         graph_version=config.ig_graph_version,
     )
+    existing_claim = state.claim_slot(slot_key, campaign_id=selected_campaign.id)
+    if existing_claim:
+        logger.info("Slot %s already published; skipping duplicate publish", slot_key)
+        try:
+            storage.delete_release(release_id, tag_name)
+        except Exception as cleanup_exc:
+            logger.warning("Failed to delete temporary GitHub Release %s: %s", tag_name, cleanup_exc)
+        return 0
+    state.save(config.state_path)
     try:
         logger.info("Publishing Reel to Instagram")
         reel_permalink = publisher.publish_reel(
             video_url=public_video_url,
             caption=plan.instagram_caption,
         )
+    except Exception:
+        state.mark_slot(slot_key, status="failed")
+        state.save(config.state_path)
+        raise
     finally:
         try:
             storage.delete_release(release_id, tag_name)
@@ -712,6 +942,8 @@ def run_pipeline(config: Config) -> int:
         campaign_title=selected_campaign.title,
         reel_permalink=reel_permalink,
         submitted=submitted,
+        slot_key=slot_key,
+        cr_campaign_id=selected_campaign.cr_id or "",
     )
     state.save(config.state_path)
 
@@ -729,11 +961,17 @@ def main() -> int:
     load_dotenv()
     parser = argparse.ArgumentParser(description="Cloud clipping automation for @thedailybyte__")
     parser.add_argument("--dry-run", action="store_true", help="Discover campaign without rendering/posting")
+    parser.add_argument(
+        "--prepare-buffer", type=int, default=0, metavar="N",
+        help="Pre-render N clips into the ready-clip buffer instead of posting",
+    )
     args = parser.parse_args()
 
     cfg = Config()
     if args.dry_run:
         cfg = Config(dry_run=True)
+    if args.prepare_buffer:
+        cfg = Config(prepare_buffer_count=args.prepare_buffer)
     return run_pipeline(cfg)
 
 

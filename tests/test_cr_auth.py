@@ -18,12 +18,8 @@ def test_init_defaults(tmp_path):
     state_file = tmp_path / "state.json"
     manager = ContentRewardsAuthManager(
         state_path=str(state_file),
-        email="test@example.com",
-        password="password123",
         cookie_secret="session=abc123xyz",
     )
-    assert manager.email == "test@example.com"
-    assert manager.password == "password123"
     assert manager.cookie_secret == "session=abc123xyz"
     assert manager.state_path == state_file
 

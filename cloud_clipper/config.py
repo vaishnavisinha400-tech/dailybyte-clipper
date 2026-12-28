@@ -110,5 +110,11 @@ class Config:
     # Notifications
     discord_webhook_url: str = os.getenv("DISCORD_WEBHOOK_URL", "")
 
+    # Reliability (Phase 1)
+    buffer_queue_path: str = os.getenv("BUFFER_QUEUE_PATH", "data/buffer_queue.json")
+    ig_token_state_path: str = os.getenv("IG_TOKEN_STATE_PATH", "data/ig_token_state.json")
+    slot_label: str = os.getenv("PIPELINE_SLOT", "").strip()  # e.g. "18:00"; auto-detected if empty
+    prepare_buffer_count: int = int(os.getenv("PREPARE_BUFFER_COUNT", "0"))
+
     # Execution mode
     dry_run: bool = os.getenv("DRY_RUN", "false").lower() in ("1", "true", "yes")
