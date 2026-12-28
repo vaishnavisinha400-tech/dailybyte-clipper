@@ -47,6 +47,14 @@ class PipelineState:
         key = day or utc_today()
         return self.daily_post_counts.get(key, 0)
 
+    def posts_today_by_campaign(self, day: str | None = None) -> dict[str, int]:
+        key = day or utc_today()
+        counts: dict[str, int] = {}
+        for clip in self.posted_clips:
+            if clip.get("date") == key and clip.get("campaign_id"):
+                counts[clip["campaign_id"]] = counts.get(clip["campaign_id"], 0) + 1
+        return counts
+
     def has_processed_source(self, source_id: str) -> bool:
         return source_id in self.processed_sources
 

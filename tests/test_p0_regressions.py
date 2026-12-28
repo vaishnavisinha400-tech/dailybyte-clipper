@@ -58,3 +58,13 @@ def test_gta_campaign_permanently_excluded():
     assert is_excluded_campaign(gta) is True
     assert is_excluded_campaign(ok) is False
     assert [c.id for c, _ in select_campaigns_for_run([gta, ok])] == ["ok1"]
+
+
+def test_posts_today_by_campaign():
+    from cloud_clipper.state import PipelineState
+    s = PipelineState(posted_clips=[
+        {"date": "2026-12-28", "campaign_id": "a"},
+        {"date": "2026-12-28", "campaign_id": "a"},
+        {"date": "2026-12-27", "campaign_id": "b"},
+    ])
+    assert s.posts_today_by_campaign("2026-12-28") == {"a": 2}
