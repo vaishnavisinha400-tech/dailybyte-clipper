@@ -1,0 +1,46 @@
+name: Post Animated Reel (@thedailybyte__)
+
+on:
+  workflow_dispatch:
+    inputs:
+      video_url:
+        description: "Public HTTPS URL of the finished MP4 Reel"
+        required: true
+        type: string
+      caption:
+        description: "Full Instagram caption including hashtags"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+# Serialize with the scheduled clip pipeline so two uploads never collide.
+concurrency:
+  group: clip-and-post
+  cancel-in-progress: false
+
+jobs:
+  post-animated-reel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install requests
+
+      - name: Publish Reel via Instagram Graph API
+        env:
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          VIDEO_URL: ${{ inputs.video_url }}
+          CAPTION: ${{ inputs.caption }}
+        run: python scripts/post_reel_url.py
