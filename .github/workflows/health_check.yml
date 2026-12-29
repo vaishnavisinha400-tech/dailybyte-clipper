@@ -3,7 +3,10 @@ name: DailyByte health check + IG token refresh
 # Runs 16:30 IST (11:00 UTC), before the 18:00/22:00 IST posting slots.
 # Checks IG token, Content Rewards session, campaign data freshness and
 # pipeline state; refreshes the IG long-lived token when <14 days remain and
-# updates the IG_ACCESS_TOKEN secret via REPO_SECRETS_TOKEN. Never logs tokens.
+# updates the IG_ACCESS_TOKEN secret via REPO_SECRETS_TOKEN. Also probes the
+# Content Rewards session daily (keep-alive) and writes rotated cookies back
+# to CONTENT_REWARDS_COOKIE / CONTENT_REWARDS_STATE_JSON via the same token.
+# Never logs tokens or cookie values. See docs/CR_SESSION.md.
 
 on:
   schedule:
@@ -51,7 +54,9 @@ jobs:
           IG_USER_ID: ${{ secrets.IG_USER_ID || '' }}
           CONTENT_REWARDS_COOKIE: ${{ secrets.CONTENT_REWARDS_COOKIE }}
           CONTENT_REWARDS_BEARER: ${{ secrets.CONTENT_REWARDS_BEARER }}
+          CONTENT_REWARDS_STATE_JSON: ${{ secrets.CONTENT_REWARDS_STATE_JSON }}
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          GH_TOKEN: ${{ secrets.REPO_SECRETS_TOKEN }}
         run: python scripts/health_check.py
 
       - name: Commit token state (non-secret expiry tracking)

@@ -8,6 +8,8 @@ Exits non-zero on critical failure. Never prints secret values.
 
 from __future__ import annotations
 
+import json
+import os
 import sys
 from pathlib import Path
 
@@ -15,7 +17,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from cloud_clipper.config import Config
 from cloud_clipper.content_rewards import ContentRewardsClient
+from cloud_clipper.cr_session import (
+    DEFAULT_REPO,
+    persist_rotated_session,
+    probe_and_rotate,
+)
 from cloud_clipper.health import (
+    CheckResult,
     check_campaigns_file,
     check_content_rewards,
     check_ig,
@@ -45,6 +53,32 @@ def main() -> int:
         )
         fetch = client.fetch_active_campaigns
     results += check_content_rewards(has_credentials=has_cr, fetch_campaigns=fetch)
+
+    # Session keep-alive + rotation: daily use keeps sliding-expiry sessions
+    # alive; rotated cookies are written back to GitHub secrets so the next
+    # cloud run never reuses a stale cookie. Invalid session = critical here,
+    # so the Discord alert fires before the 18:00/22:00 posting slots.
+    if config.content_rewards_cookie:
+        existing_state = None
+        if config.content_rewards_state_json:
+            try:
+                existing_state = json.loads(config.content_rewards_state_json)
+            except json.JSONDecodeError:
+                existing_state = None
+        keepalive = probe_and_rotate(
+            cookie_header=config.content_rewards_cookie,
+            base_url=config.content_rewards_base_url,
+            existing_state=existing_state,
+        )
+        severity, message = persist_rotated_session(
+            keepalive,
+            state_path=config.content_rewards_state_path,
+            repo=config.github_repository or DEFAULT_REPO,
+            has_secret_write_token=bool(
+                os.getenv("GH_TOKEN") or os.getenv("REPO_SECRETS_TOKEN")
+            ),
+        )
+        results.append(CheckResult("content_rewards_session", severity, message))
     results += check_campaigns_file()
     results += check_state_file(config.state_path)
 
