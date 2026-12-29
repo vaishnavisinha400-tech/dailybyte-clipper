@@ -68,6 +68,7 @@ def main() -> int:
         keepalive = probe_and_rotate(
             cookie_header=config.content_rewards_cookie,
             base_url=config.content_rewards_base_url,
+            probe_url=config.content_rewards_campaigns_endpoint,
             existing_state=existing_state,
         )
         severity, message = persist_rotated_session(

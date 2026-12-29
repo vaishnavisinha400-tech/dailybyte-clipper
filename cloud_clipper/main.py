@@ -761,6 +761,16 @@ def run_pipeline(config: Config) -> int:
     selected_resolved: ResolvedSource | None = None
     candidate_pool: list[tuple[str, ResolvedSource]] = []
     gdrive_items_by_id: dict[str, tuple[object, DriveVideoItem]] = {}
+    work_dir = Path(config.work_dir)
+    downloaded = None
+    downloaded_source_url = None
+    slot_key = ""
+    last_download_exc: Exception | None = None
+    # Bounded fallback: a dead source host (e.g. Dropbox crash 2026-12-29)
+    # must fall through to the next eligible campaign, not kill the slot.
+    MAX_CAMPAIGN_ATTEMPTS = 3
+    MAX_DOWNLOADS_PER_CAMPAIGN = 3
+    campaign_attempts = 0
 
     for cand_campaign, cand_source in eligible_campaigns:
         if cand_campaign.status != "active":
@@ -771,6 +781,12 @@ def run_pipeline(config: Config) -> int:
                 cand_campaign.status,
             )
             continue
+        if campaign_attempts >= MAX_CAMPAIGN_ATTEMPTS:
+            logger.warning(
+                "Download fallback bound reached (%d campaigns tried); stopping",
+                MAX_CAMPAIGN_ATTEMPTS,
+            )
+            break
 
         logger.info(
             "Evaluating campaign %s via %s source (%d candidate source URLs)",
@@ -784,29 +800,73 @@ def run_pipeline(config: Config) -> int:
             config=config,
             warn_youtube_auth=warn_youtube_auth,
         )
-        if pool:
-            selected_campaign = cand_campaign
-            campaign_source = cand_source
-            candidate_pool = pool
-            gdrive_items_by_id = g_by_id
-            selected_source_url, selected_resolved = pool[0]
-            break
+        if not pool:
+            continue
+        campaign_attempts += 1
+        selected_campaign = cand_campaign
+        campaign_source = cand_source
+        candidate_pool = pool
+        gdrive_items_by_id = g_by_id
+        selected_source_url, selected_resolved = pool[0]
 
-    if not selected_campaign or not selected_resolved or not selected_source_url:
-        if not config.dry_run and not config.prepare_buffer_count:
-            buffered = _publish_buffered_clip(
-                config, state, cr_client, notifier, reason="no unprocessed source resolved"
+        if config.dry_run or config.prepare_buffer_count:
+            break  # selection only; handled below without downloading
+
+        slot_key = _slot_key(config, selected_campaign.id)
+        existing_slot = state.slot_record(slot_key)
+        if existing_slot and existing_slot.get("status") == "published":
+            logger.info(
+                "Slot %s already published (%s); skipping duplicate post",
+                slot_key, existing_slot.get("reel_permalink"),
             )
-            if buffered is not None:
-                return buffered
-        first_campaign, first_source = eligible_campaigns[0]
-        msg = f"No unprocessed source video could be resolved for campaign '{_format_alert_campaign_label(first_campaign, first_source)}'."
-        logger.info(msg)
-        notifier.notify_warning("No New Source Videos", msg)
-        return 0
+            return 0
 
-    work_dir = Path(config.work_dir)
-    if config.dry_run:
+        logger.info(
+            "Downloading source %s via the %s extraction path",
+            selected_resolved.video_id,
+            source_adapter(selected_resolved.url),
+        )
+        pending = list(candidate_pool[:MAX_DOWNLOADS_PER_CAMPAIGN])
+        while pending and downloaded is None:
+            pending_source_url, candidate = pending.pop(0)
+            downloaded_source_url = pending_source_url
+            try:
+                if candidate.video_id in gdrive_items_by_id:
+                    gdrive_service, gdrive_item = gdrive_items_by_id[candidate.video_id]
+                    downloaded = download_drive_video(gdrive_service, gdrive_item, work_dir)
+                else:
+                    downloaded = download_source(
+                        pending_source_url,
+                        work_dir,
+                        max_duration_seconds=config.max_source_duration_seconds,
+                        resolved=candidate,
+                    )
+            except AssertionError:
+                raise  # programming error, not a host failure; never mask it
+            except Exception as exc:
+                last_download_exc = exc
+                warn_youtube_auth(pending_source_url, exc)
+                logger.warning(
+                    "Could not download source %s (%s); trying the next candidate",
+                    candidate.video_id,
+                    _source_resolution_error_label(exc),
+                )
+        if downloaded is not None:
+            if downloaded_source_url != selected_source_url:
+                logger.info(
+                    "Fell back to a different campaign source (%s) after the primary host was unavailable",
+                    _source_host_label(downloaded_source_url),
+                )
+            break
+        logger.warning(
+            "All downloads failed for campaign '%s'; falling through to next eligible campaign",
+            selected_campaign.title,
+        )
+        selected_campaign = None
+        selected_resolved = None
+        selected_source_url = None
+
+    if config.dry_run and selected_campaign and selected_resolved:
         duration_label = (
             f"{selected_resolved.duration_seconds}s"
             if selected_resolved.duration_seconds is not None
@@ -824,19 +884,30 @@ def run_pipeline(config: Config) -> int:
         )
         return 0
 
-    if config.prepare_buffer_count:
+    if config.prepare_buffer_count and selected_campaign:
         return _prepare_buffer(
             config, state, selected_campaign, campaign_source,
             candidate_pool, gdrive_items_by_id, warn_youtube_auth,
         )
 
-    slot_key = _slot_key(config, selected_campaign.id)
-    existing_slot = state.slot_record(slot_key)
-    if existing_slot and existing_slot.get("status") == "published":
-        logger.info(
-            "Slot %s already published (%s); skipping duplicate post",
-            slot_key, existing_slot.get("reel_permalink"),
-        )
+    if downloaded is None or not selected_campaign:
+        if not config.dry_run and not config.prepare_buffer_count:
+            reason = (
+                "all campaign downloads failed"
+                if last_download_exc is not None
+                else "no unprocessed source resolved"
+            )
+            buffered = _publish_buffered_clip(
+                config, state, cr_client, notifier, reason=reason
+            )
+            if buffered is not None:
+                return buffered
+            if last_download_exc is not None:
+                raise last_download_exc
+        first_campaign, first_source = eligible_campaigns[0]
+        msg = f"No unprocessed source video could be resolved for campaign '{_format_alert_campaign_label(first_campaign, first_source)}'."
+        logger.info(msg)
+        notifier.notify_warning("No New Source Videos", msg)
         return 0
 
     niche_category = _determine_niche_category(
@@ -844,59 +915,6 @@ def run_pipeline(config: Config) -> int:
         [*selected_campaign.niche_tags, selected_campaign.title, selected_campaign.description],
     )
     logger.info("Campaign category for clip selection: %s", niche_category)
-    logger.info(
-        "Downloading source %s via the %s extraction path",
-        selected_resolved.video_id,
-        source_adapter(selected_resolved.url),
-    )
-
-    pool_index = next(
-        index
-        for index, (url, resolved) in enumerate(candidate_pool)
-        if url == selected_source_url and resolved is selected_resolved
-    )
-    pending = candidate_pool[pool_index:]
-    downloaded = None
-    downloaded_source_url = selected_source_url
-    while pending and downloaded is None:
-        pending_source_url, candidate = pending.pop(0)
-        downloaded_source_url = pending_source_url
-        try:
-            if candidate.video_id in gdrive_items_by_id:
-                gdrive_service, gdrive_item = gdrive_items_by_id[candidate.video_id]
-                downloaded = download_drive_video(gdrive_service, gdrive_item, work_dir)
-            else:
-                downloaded = download_source(
-                    pending_source_url,
-                    work_dir,
-                    max_duration_seconds=config.max_source_duration_seconds,
-                    resolved=candidate,
-                )
-        except Exception as exc:
-            warn_youtube_auth(pending_source_url, exc)
-            if not pending:
-                logger.error(
-                    "Could not download source %s (%s)",
-                    candidate.video_id,
-                    _source_resolution_error_label(exc),
-                )
-                buffered = _publish_buffered_clip(
-                    config, state, cr_client, notifier, reason="all candidate downloads failed"
-                )
-                if buffered is not None:
-                    return buffered
-                raise
-            logger.warning(
-                "Could not download source %s (%s); trying the next candidate",
-                candidate.video_id,
-                _source_resolution_error_label(exc),
-            )
-
-    if downloaded is not None and downloaded_source_url != selected_source_url:
-        logger.info(
-            "Fell back to a different campaign source (%s) after the primary host was unavailable",
-            _source_host_label(downloaded_source_url),
-        )
 
     logger.info("Source downloaded: %s (%s)", downloaded.title, downloaded.source_id)
     try:

@@ -88,11 +88,11 @@ class ContentRewardsAuthManager:
         self.state_path = Path(
             state_path or os.getenv("CONTENT_REWARDS_STATE_PATH", "data/content-rewards-state.json")
         )
-        # Configurable validation endpoint; defaults to /api/user but can be overridden
-        # to probe a different authenticated route if /api/user returns 404.
+        # Configurable validation endpoint; defaults to the campaigns endpoint
+        # (same path fetch_active_campaigns uses; guessed /api/user 404'd).
         self.validate_endpoint = os.getenv("CONTENT_REWARDS_VALIDATE_ENDPOINT", "")
         if not self.validate_endpoint:
-            self.validate_endpoint = "https://contentrewards.com/api/user"
+            self.validate_endpoint = "https://contentrewards.com/api/campaigns?status=active"
 
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
 

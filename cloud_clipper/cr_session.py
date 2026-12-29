@@ -243,7 +243,8 @@ def probe_and_rotate(
     *,
     cookie_header: str,
     base_url: str = "https://contentrewards.com",
-    probe_path: str = "/api/user",
+    probe_path: str = "/api/campaigns?status=active",
+    probe_url: str = "",
     existing_state: dict[str, Any] | None = None,
     get: Callable[..., Any] | None = None,
 ) -> KeepAliveResult:
@@ -252,6 +253,10 @@ def probe_and_rotate(
     Severity: ok = session valid (rotated or not); warn = probe inconclusive
     (e.g. 404 on the probe endpoint, network error); critical = session
     invalid/expired (401/403 or login HTML) — refresh needed before slots.
+
+    The probe hits the same campaigns endpoint the pipeline fetches with
+    (configured CONTENT_REWARDS_CAMPAIGNS_ENDPOINT when set, else
+    /api/campaigns?status=active) — the old guessed /api/user returned 404.
     """
     if not cookie_header:
         return KeepAliveResult(
@@ -260,7 +265,7 @@ def probe_and_rotate(
             "(see docs/CR_SESSION.md) before the posting slots",
         )
     fetch = get or _default_get
-    url = base_url.rstrip("/") + probe_path
+    url = probe_url or (base_url.rstrip("/") + probe_path)
     try:
         resp = fetch(
             url,
