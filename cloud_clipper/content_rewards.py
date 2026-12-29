@@ -24,6 +24,50 @@ class ManualCheckRequiredError(RuntimeError):
     """Raised when Content Rewards returns a challenge or requires manual action."""
 
 
+class EndpointNotFoundError(RuntimeError):
+    """The configured/guessed API route does not exist (HTML or JSON 404).
+
+    Distinct from an expired session: refreshing cookies cannot fix a
+    wrong endpoint, and retrying other clips against it only burns
+    their attempt budget.
+    """
+
+
+class SubmissionRejectedError(RuntimeError):
+    """Content Rewards answered JSON but reported the submission as failed."""
+
+
+def classify_html_response(status_code: int, final_url: str, text: str) -> str:
+    """Classify an HTML response: challenge | unauthenticated | not_found | html.
+
+    A login page means unauthenticated whatever the status handling claims;
+    an HTML 404 from a guessed /api/... route means the route likely does
+    not exist, which is not evidence the session expired.
+    """
+    lowered = (text or "").lower()
+    path = re.sub(r"^https?://[^/]+", "", final_url or "").lower()
+    if any(
+        marker in lowered
+        for marker in ("captcha", "verify you are human", "cloudflare", "challenge-platform")
+    ):
+        return "challenge"
+    if "/login" in path or any(
+        marker in lowered
+        for marker in (
+            "sign in to content rewards",
+            "log in to content rewards",
+            "login to content rewards",
+            'name="password"',
+            "enter the 6-digit code",
+            "one-time code",
+        )
+    ):
+        return "unauthenticated"
+    if status_code == 404:
+        return "not_found"
+    return "html"
+
+
 @dataclass
 class Campaign:
     id: str
@@ -377,6 +421,10 @@ class ContentRewardsClient:
         self.timeout = timeout
         self.campaigns_endpoint = campaigns_endpoint.strip() if campaigns_endpoint else ""
         self.submit_endpoint = submit_endpoint.strip() if submit_endpoint else ""
+        # "live" only when the campaigns API actually answered JSON;
+        # "fallback_404" when local campaigns.json was substituted. Health
+        # checks must never report fallback data as a valid session.
+        self.last_campaigns_source = ""
         self.session = requests.Session()
         self.session.headers.update(
             {
@@ -390,31 +438,68 @@ class ContentRewardsClient:
             self.session.headers["Authorization"] = f"Bearer {bearer}"
 
     def update_auth(self, *, cookie: str = "", bearer: str = "", headers: dict[str, str] | None = None) -> None:
-        """Update session authentication headers."""
+        """Update session authentication headers (never blank out a cookie)."""
         if headers:
-            self.session.headers.update(headers)
+            self.session.headers.update(
+                {k: v for k, v in headers.items() if v}
+            )
         if cookie:
             self.session.headers["Cookie"] = cookie
         if bearer:
             self.session.headers["Authorization"] = f"Bearer {bearer}"
 
-    def _check_response(self, resp: requests.Response) -> Any:
-        if resp.status_code in (401, 403):
-            raise SessionExpiredError(
-                f"Content Rewards auth failed (HTTP {resp.status_code}). Refresh CONTENT_REWARDS_COOKIE / BEARER."
-            )
+    def _check_response(self, resp: requests.Response, *, operation: str = "request") -> Any:
+        status = int(getattr(resp, "status_code", 0) or 0)
+        final_path = re.sub(r"^https?://[^/]+", "", str(getattr(resp, "url", "") or ""))
         content_type = resp.headers.get("content-type", "").lower()
-        if "text/html" in content_type:
-            text_lower = resp.text.lower()
-            if "captcha" in text_lower or "verify you are human" in text_lower or "cloudflare" in text_lower:
+        if status in (401, 403):
+            raise SessionExpiredError(
+                f"Content Rewards {operation} unauthenticated (HTTP {status}"
+                f"{', ' + final_path if final_path else ''}). "
+                "Refresh CONTENT_REWARDS_COOKIE / BEARER."
+            )
+        if "text/html" in content_type or (resp.text or "").lstrip().lower().startswith(
+            ("<!doctype html", "<html")
+        ):
+            kind = classify_html_response(status, str(getattr(resp, "url", "") or ""), resp.text or "")
+            detail = f"HTTP {status}{', ' + final_path if final_path else ''}"
+            if kind == "challenge":
                 raise ManualCheckRequiredError(
-                    "Content Rewards returned a human-verification page. Please log in manually and refresh secrets."
+                    f"Content Rewards {operation} returned a human-verification page ({detail}). "
+                    "Please log in manually and refresh secrets."
+                )
+            if kind == "unauthenticated":
+                raise SessionExpiredError(
+                    f"Content Rewards {operation} unauthenticated: login page returned ({detail}). "
+                    "Refresh CONTENT_REWARDS_COOKIE / BEARER."
+                )
+            if kind == "not_found":
+                raise EndpointNotFoundError(
+                    f"Content Rewards {operation} endpoint not found ({detail}, HTML response). "
+                    "The configured/guessed API route likely does not exist; "
+                    "this is not proof the session expired. Capture the real "
+                    "request from the Content Rewards web app and set "
+                    "CONTENT_REWARDS_SUBMIT_ENDPOINT / CONTENT_REWARDS_CAMPAIGNS_ENDPOINT."
                 )
             raise SessionExpiredError(
-                "Content Rewards returned HTML instead of JSON (likely redirected to login)."
+                f"Content Rewards {operation} returned HTML instead of JSON ({detail}); "
+                "treating as unauthenticated until the real endpoint is captured."
+            )
+        if status == 404:
+            raise EndpointNotFoundError(
+                f"Content Rewards {operation} endpoint not found (HTTP 404"
+                f"{', ' + final_path if final_path else ''})."
             )
         resp.raise_for_status()
-        return resp.json()
+        if status == 204 or not (resp.text or "").strip():
+            return {}
+        try:
+            return resp.json()
+        except ValueError as exc:
+            raise SubmissionRejectedError(
+                f"Content Rewards {operation} returned non-JSON (HTTP {status}, "
+                f"content-type {content_type or 'unknown'})."
+            ) from exc
 
     def fetch_active_campaigns(self) -> list[Campaign]:
         if not (
@@ -448,8 +533,12 @@ class ContentRewardsClient:
                     last_status = resp.status_code
                     last_exc = RuntimeError("HTTP 404")
                     continue
-                payload = self._check_response(resp)
+                payload = self._check_response(resp, operation="campaigns fetch")
                 break
+            except EndpointNotFoundError as exc:
+                last_status = 404
+                last_exc = exc
+                continue
             except (SessionExpiredError, ManualCheckRequiredError):
                 raise
             except requests.RequestException as exc:
@@ -462,6 +551,7 @@ class ContentRewardsClient:
                     "All %d Content Rewards campaign endpoints returned HTTP 404; falling back to data/campaigns.json",
                     len(endpoints),
                 )
+                self.last_campaigns_source = "fallback_404"
                 return _load_fallback_campaigns_from_json()
             logger.error(
                 "All %d Content Rewards campaign endpoint attempts failed (last HTTP status: %s)",
@@ -506,8 +596,15 @@ class ContentRewardsClient:
                     watermark_url=item.get("watermark_url") or item.get("watermarkUrl"),
                     platforms=list(item.get("platforms") or []),
                     disclosure=str(item.get("disclosure") or ""),
+                    cr_id=str(item.get("id", ""))
+                    if re.match(
+                        r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+                        str(item.get("id", "")),
+                    )
+                    else "",
                 )
             )
+        self.last_campaigns_source = "live"
         return campaigns
 
     def find_best_tech_campaigns(self, niche_keywords: list[str]) -> list[Campaign]:
@@ -539,11 +636,26 @@ class ContentRewardsClient:
                 url = f"{url}/campaigns/{campaign_id}/submissions"
         else:
             url = f"{self.base_url}/api/campaigns/{campaign_id}/submissions"
+        # Same-origin browser headers: a cookie-authenticated POST from a
+        # non-browser client is exactly what Origin/Referer CSRF checks
+        # reject, while a GET campaigns probe sails through. Sending them
+        # matches what the Content Rewards web app itself sends.
         resp = self.session.post(
             url,
             json={"platform": "instagram", "url": reel_url},
+            headers={
+                "Origin": self.base_url,
+                "Referer": f"{self.base_url}/c/campaigns/{campaign_id}",
+            },
             timeout=self.timeout,
         )
-        self._check_response(resp)
+        payload = self._check_response(resp, operation="clip submission")
+        if isinstance(payload, dict):
+            error = payload.get("error") or payload.get("errors")
+            if error or payload.get("success") is False or payload.get("ok") is False:
+                raise SubmissionRejectedError(
+                    f"Content Rewards rejected submission for campaign {campaign_id}: "
+                    f"{str(error or payload.get('message') or 'success=false')[:200]}"
+                )
         logger.info("Submitted %s to campaign %s", reel_url, campaign_id)
         return True

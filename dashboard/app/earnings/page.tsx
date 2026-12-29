@@ -1,6 +1,6 @@
 import { io } from "next/cache";
 import { loadCommandData } from "@/lib/server/github-data";
-import { clipTitle, fmtMoney, fmtNum } from "@/lib/command-utils";
+import { clipTitle, fmtMoney, fmtNum, submissionCounts } from "@/lib/command-utils";
 import { Sparkline } from "@/components/command/widgets";
 import { Card, EmptyState, SectionTitle, Stat } from "@/components/command/server-ui";
 
@@ -16,21 +16,35 @@ export default async function EarningsPage() {
   const watch = data.insights.map((i) => i.avg_watch_sec).filter((v): v is number => typeof v === "number");
   const avgWatch = watch.length ? watch.reduce((a, b) => a + b, 0) / watch.length : null;
 
-  const roi = data.campaigns.map((c) => {
-    const clips = posted.filter((p) => p.campaign_id === c.id);
+  const rowFor = (id: string, name: string, status: string, rpm: number | null) => {
+    const clips = posted.filter((p) => p.campaign_id === id);
+    const counts = submissionCounts(clips);
     const views = data.insights
-      .filter((i) => i.campaign_id === c.id)
+      .filter((i) => i.campaign_id === id)
       .reduce((s, i) => s + viewsOf(i), 0);
-    const rpm = c.rpm_usd ?? c.rate_per_1k_usd ?? null;
     return {
-      ...c,
+      id, name, status,
       posted: clips.length,
-      submitted: clips.filter((p) => p.submitted).length,
-      pending: clips.filter((p) => !p.submitted).length,
+      submitted: counts.submitted,
+      actionable: counts.actionable,
+      dead: counts.manual + counts.expired,
       views,
       credit: rpm !== null && views > 0 ? (views / 1000) * rpm : null,
     };
-  });
+  };
+  const roi = data.campaigns.map((c) =>
+    rowFor(c.id, c.name, c.status ?? "unknown", c.rpm_usd ?? c.rate_per_1k_usd ?? null)
+  );
+  // Clips whose campaign left campaigns.json (e.g. TJR, Reach) must still
+  // reconcile with the Clips total instead of silently vanishing.
+  const knownIds = new Set(data.campaigns.map((c) => c.id));
+  const orphanIds = [...new Set(posted.map((p) => p.campaign_id ?? "unknown"))]
+    .filter((id) => !knownIds.has(id));
+  for (const id of orphanIds) {
+    const name = posted.find((p) => p.campaign_id === id)?.campaign_title ?? id;
+    roi.push(rowFor(id, name, "legacy", null));
+  }
+  const totals = submissionCounts(posted);
   const trend = [...data.insights]
     .sort((a, b) => String(a.collected_at ?? a.date ?? "").localeCompare(String(b.collected_at ?? b.date ?? "")))
     .map(viewsOf);
@@ -63,7 +77,8 @@ export default async function EarningsPage() {
               <th className="px-4 py-2.5 font-semibold sm:px-5">Campaign</th>
               <th className="px-3 py-2.5 font-semibold">Posted</th>
               <th className="px-3 py-2.5 font-semibold">Submitted</th>
-              <th className="px-3 py-2.5 font-semibold">Pending</th>
+              <th className="px-3 py-2.5 font-semibold">Actionable</th>
+              <th className="px-3 py-2.5 font-semibold">Manual/Expired</th>
               <th className="px-3 py-2.5 font-semibold">Views</th>
               <th className="px-3 py-2.5 font-semibold">Est. credit</th>
             </tr>
@@ -77,18 +92,19 @@ export default async function EarningsPage() {
                 </td>
                 <td className="tnum px-3 py-3">{r.posted}</td>
                 <td className="tnum px-3 py-3">{r.submitted}</td>
-                <td className={`tnum px-3 py-3 ${r.pending ? "text-warning" : ""}`}>{r.pending}</td>
+                <td className={`tnum px-3 py-3 ${r.actionable ? "text-warning" : ""}`}>{r.actionable}</td>
+                <td className="tnum px-3 py-3 text-muted">{r.dead}</td>
                 <td className="tnum px-3 py-3">{fmtNum(r.views)}</td>
                 <td className="tnum px-3 py-3">{fmtMoney(r.credit)}</td>
               </tr>
             ))}
             {roi.length === 0 && (
-              <tr><td colSpan={6} className="px-4 py-6 text-muted">No campaigns in data/campaigns.json yet.</td></tr>
+              <tr><td colSpan={7} className="px-4 py-6 text-muted">No campaigns in data/campaigns.json yet.</td></tr>
             )}
           </tbody>
         </table>
         <p className="px-4 py-3 text-xs text-muted sm:px-5">
-          Est. credit needs a per-campaign RPM in campaigns.json; until then views are the honest number. Latest measured: {data.insights[0] ? clipTitle(data.insights[0] as never) : "—"}.
+          Totals reconcile with Clips: {totals.actionable} actionable, {totals.manual} manual, {totals.expired} expired, {totals.submitted} submitted across {posted.length} posted reels. Legacy rows are campaigns no longer in campaigns.json. Est. credit needs a per-campaign RPM in campaigns.json; until then views are the honest number. Latest measured: {data.insights[0] ? clipTitle(data.insights[0] as never) : "—"}.
         </p>
       </Card>
     </div>

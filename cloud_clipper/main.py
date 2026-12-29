@@ -27,6 +27,7 @@ import asyncio
 
 from cloud_clipper.content_rewards import (
     ContentRewardsClient,
+    EndpointNotFoundError,
     ManualCheckRequiredError,
     _load_fallback_campaigns_from_json,
     select_campaigns_for_run,
@@ -36,6 +37,7 @@ from cloud_clipper.content_rewards import (
 from cloud_clipper.cr_auth import (
     AuthenticationBlockedError,
     ContentRewardsAuthManager,
+    SessionUnconfirmedError,
     SessionValidationError,
 )
 from cloud_clipper.downloader import (
@@ -467,31 +469,69 @@ def _slot_key(config: Config, campaign_id: str) -> str:
     return f"{day}T{label}IST:{campaign_id}"
 
 
-def _reconcile_pending_submissions(state, cr_client, config, notifier) -> None:
-    """Retry Content Rewards submission for recently posted, unsubmitted clips."""
+def _reconcile_pending_submissions(state, cr_client, config, notifier, *, now=None) -> None:
+    """Retry actionable Content Rewards submissions, newest first.
+
+    Same-day failures alert immediately (once per clip per IST day, so the
+    18:00 and 22:00 runs do not spam). Endpoint/auth failures stop the
+    batch: every remaining clip would fail the same way and only burn
+    its attempt budget.
+    """
     if config.dry_run or config.prepare_buffer_count:
         return
-    pending = state.pending_submissions()
+    from datetime import datetime as _dt, timedelta, timezone as _tz
+
+    ref_now = now or _dt.now(_tz.utc)
+    pending = state.pending_submissions(now=ref_now)
     if not pending:
         return
-    logger.info("Reconciling %d pending Content Rewards submission(s)", len(pending))
+    logger.info(
+        "Reconciling %d actionable pending Content Rewards submission(s), newest first",
+        len(pending),
+    )
     changed = False
     for clip in pending[:3]:
         cr_id = clip.get("cr_campaign_id") or clip.get("campaign_id", "")
-        clip["submit_attempts"] = int(clip.get("submit_attempts", 0)) + 1
+        clip["submit_attempts"] = int(clip.get("submit_attempts", 0) or 0) + 1
+        clip["last_submit_attempt_at"] = ref_now.isoformat()
         changed = True
         try:
             if _submit_with_retry(cr_client, cr_id, clip["reel_permalink"], max_retries=1):
+                clip["last_submit_error"] = ""
                 state.mark_submitted(clip["reel_permalink"])
                 logger.info("Reconciled submission for %s", clip["reel_permalink"])
-        except Exception as exc:  # noqa: BLE001 - retry next run; alert once attempts exhaust
+                continue
+            raise RuntimeError("submit returned False")
+        except Exception as exc:  # noqa: BLE001 - classified below
+            clip["last_submit_error"] = f"{type(exc).__name__}: {exc}"[:300]
             logger.warning("Pending submission retry failed for %s: %s", clip["reel_permalink"], exc)
-            if int(clip["submit_attempts"]) >= 5:
+            # Same-day visibility without spam: one alert per clip per IST day.
+            ist_day = (ref_now + timedelta(hours=5, minutes=30)).strftime("%Y-%m-%d")
+            try:
+                posted = _dt.fromisoformat(str(clip.get("timestamp", "")).replace("Z", "+00:00"))
+                if posted.tzinfo is None:
+                    posted = posted.replace(tzinfo=_tz.utc)
+                age_hours = (ref_now - posted).total_seconds() / 3600
+            except ValueError:
+                age_hours = 999.0
+            exhausted = int(clip["submit_attempts"]) >= 5
+            if (age_hours <= 24 or exhausted) and clip.get("last_submit_alert_day") != ist_day:
+                clip["last_submit_alert_day"] = ist_day
                 notifier.notify_error(
-                    "Content Rewards Submission Still Failing",
-                    f"Reel {clip['reel_permalink']} could not be auto-submitted after "
-                    f"{clip['submit_attempts']} attempts. Please submit manually.",
+                    "Content Rewards Submission Still Failing" if exhausted
+                    else "Manual Content Rewards Submission Needed Today",
+                    f"Reel {clip['reel_permalink']} could not be auto-submitted "
+                    f"(attempt {clip['submit_attempts']}/5): {exc}. "
+                    "Please submit manually in Content Rewards today; "
+                    "auto-retry continues newest-first each slot.",
                 )
+            if isinstance(exc, (EndpointNotFoundError, SessionExpiredError, ManualCheckRequiredError)):
+                logger.warning(
+                    "Stopping submission reconciliation: %s affects every clip; "
+                    "remaining attempt budgets preserved",
+                    type(exc).__name__,
+                )
+                break
     if changed:
         state.save(config.state_path)
 
@@ -529,11 +569,13 @@ def _publish_buffered_clip(config, state, cr_client, notifier, *, reason: str) -
         raise
     _post_pinned_comment(config, publisher, media_id, entry.get("hook_title", ""))
     submitted = False
+    submit_error = ""
     try:
         submitted = _submit_with_retry(
             cr_client, entry.get("cr_campaign_id") or entry.get("campaign_id", ""), reel_permalink
         )
     except Exception as exc:  # noqa: BLE001
+        submit_error = f"{type(exc).__name__}: {exc}"
         logger.warning("Buffer clip auto-submit failed: %s", exc)
         notifier.notify_error(
             "Manual Content Rewards Submission Needed",
@@ -552,6 +594,7 @@ def _publish_buffered_clip(config, state, cr_client, notifier, *, reason: str) -
         slot_label=_current_slot(config)[1],
         media_id=media_id,
         phash_value=entry.get("phash"),
+        submit_error=submit_error,
     )
     state.save(config.state_path)
     buffer_queue.mark_consumed(config.buffer_queue_path, entry["video_url"])
@@ -687,6 +730,11 @@ def run_pipeline(config: Config) -> int:
         try:
             session_data = asyncio.run(auth_manager.get_valid_session())
             logger.info("Content Rewards session validated successfully")
+        except SessionUnconfirmedError as exc:
+            # Probe endpoint 404: neither valid nor expired. Proceed with
+            # the configured cookie; the submit response classification is
+            # the real evidence. Health check already warns — no alert spam.
+            logger.warning("Content Rewards session unconfirmed: %s", exc)
         except (SessionValidationError, AuthenticationBlockedError) as exc:
             logger.error("Content Rewards auth error: %s", exc)
             # If we can't get a valid session, proceed without auto-submission
@@ -1015,10 +1063,21 @@ def run_pipeline(config: Config) -> int:
                 f"Will attempt submission anyway.",
             )
 
+    submit_error = ""
     try:
         logger.info("Submitting published Reel to campaign %s", selected_campaign.id)
         submitted = _submit_with_retry(cr_client, selected_campaign.cr_id or selected_campaign.id, reel_permalink)
+    except EndpointNotFoundError as exc:
+        # Wrong/guessed route: refreshing the session cannot fix it.
+        submit_error = f"{type(exc).__name__}: {exc}"
+        logger.error("Content Rewards submit endpoint error: %s", exc)
+        notifier.notify_error(
+            "Manual Content Rewards Submission Needed Today",
+            f"Reel published at {reel_permalink}, but auto-submit failed: {exc}. "
+            "Please submit manually within 30 minutes.",
+        )
     except (SessionExpiredError, ManualCheckRequiredError) as exc:
+        submit_error = f"{type(exc).__name__}: {exc}"
         logger.error("Content Rewards auth error during submission: %s", exc)
         # Try to refresh auth and retry once
         try:
@@ -1026,7 +1085,8 @@ def run_pipeline(config: Config) -> int:
             session_data = asyncio.run(auth_manager.get_valid_session())
             cr_client.update_auth(headers=session_data.headers)
             submitted = _submit_with_retry(cr_client, selected_campaign.cr_id or selected_campaign.id, reel_permalink)
-        except (SessionValidationError, AuthenticationBlockedError, SessionExpiredError, ManualCheckRequiredError) as retry_exc:
+        except (SessionValidationError, AuthenticationBlockedError, SessionExpiredError, ManualCheckRequiredError, EndpointNotFoundError) as retry_exc:
+            submit_error = f"{type(retry_exc).__name__}: {retry_exc}"
             notifier.notify_error(
                 "Manual Content Rewards Submission Needed",
                 f"Reel published at {reel_permalink}, but auto-submit failed: {retry_exc}",
@@ -1038,6 +1098,7 @@ def run_pipeline(config: Config) -> int:
                     f"Please manually submit within 30 minutes at the Content Rewards dashboard.",
                 )
     except Exception as exc:
+        submit_error = f"{type(exc).__name__}: {exc}"
         logger.warning("Auto-submit failed: %s", exc)
         # Alert on Discord when submission fails unexpectedly
         if config.discord_webhook_url:
@@ -1061,6 +1122,7 @@ def run_pipeline(config: Config) -> int:
         media_id=media_id,
         phash_value=phash_value,
         youtube_video_id=youtube_video_id,
+        submit_error=submit_error,
     )
     state.save(config.state_path)
 

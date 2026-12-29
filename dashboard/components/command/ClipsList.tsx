@@ -11,6 +11,7 @@ export interface ClipRow {
   permalink?: string;
   submitted?: boolean;
   status?: string;
+  attempts?: number;
   views?: number;
 }
 export function ClipsList({ rows }: { rows: ClipRow[] }) {
@@ -24,8 +25,7 @@ export function ClipsList({ rows }: { rows: ClipRow[] }) {
   const filtered = rows.filter(
     (r) =>
       (campaign === "all" || r.campaignId === campaign) &&
-      (status === "all" ||
-        (status === "submitted" ? r.submitted : !r.submitted)) &&
+      (status === "all" || r.status === status) &&
       (q === "" || `${r.title} ${r.campaign}`.toLowerCase().includes(q.toLowerCase()))
   );
   const selectCls = "rounded-xl border border-border bg-card px-3 py-2.5 text-sm";
@@ -48,7 +48,9 @@ export function ClipsList({ rows }: { rows: ClipRow[] }) {
         <select value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Filter by submission status" className={selectCls}>
           <option value="all">All statuses</option>
           <option value="submitted">Submitted</option>
-          <option value="pending">Pending</option>
+          <option value="actionable">Actionable</option>
+          <option value="manual">Manual</option>
+          <option value="expired">Expired</option>
         </select>
       </div>
       <p className="mb-3 text-xs text-muted" role="status">{filtered.length} of {rows.length} clips</p>
@@ -57,7 +59,7 @@ export function ClipsList({ rows }: { rows: ClipRow[] }) {
           <article key={`${r.permalink ?? r.title}-${i}`} className="card flex items-center gap-3 p-4">
             <div className="min-w-0 flex-1">
               <h3 className="truncate font-semibold">{r.title}</h3>
-              <p className="mt-0.5 truncate text-sm text-muted">{r.campaign} · {r.date}{r.views !== undefined ? ` · ${fmtNum(r.views)} views` : ""}</p>
+              <p className="mt-0.5 truncate text-sm text-muted">{r.campaign} · {r.date}{r.attempts ? ` · ${r.attempts} submit attempt${r.attempts === 1 ? "" : "s"}` : ""}{r.views !== undefined ? ` · ${fmtNum(r.views)} views` : ""}</p>
             </div>
             <SubmittedBadge submitted={r.submitted} status={r.status} />
             {r.permalink && (

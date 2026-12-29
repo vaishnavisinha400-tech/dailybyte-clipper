@@ -3,7 +3,7 @@ import { io } from "next/cache";
 import { cookies } from "next/headers";
 import { loadCommandData } from "@/lib/server/github-data";
 import { SESSION_COOKIE, authConfigured, verifySessionToken } from "@/lib/server/auth";
-import { SLOTS, clipTitle, daysFrom, istDateKey, istNow, timeAgo } from "@/lib/command-utils";
+import { SLOTS, clipTitle, daysFrom, istDateKey, istNow, submissionCounts, submissionStatus, timeAgo } from "@/lib/command-utils";
 import { Countdown, QuickActions } from "@/components/command/widgets";
 import { Card, Stat, SubmittedBadge } from "@/components/command/server-ui";
 
@@ -20,7 +20,8 @@ export default async function HomePage() {
     String(b.timestamp ?? b.date ?? "").localeCompare(String(a.timestamp ?? a.date ?? ""))
   );
   const todayClips = posted.filter((c) => c.date === today);
-  const pending = posted.filter((c) => !c.submitted).length;
+  const subCounts = submissionCounts(posted);
+  const deadBacklog = subCounts.manual + subCounts.expired;
   const latest = posted[0];
   const tokenDays = data.igToken?.expires_at
     ? daysFrom(data.igToken.expires_at, data.fetchedAt)
@@ -68,7 +69,7 @@ export default async function HomePage() {
         <div className="grid grid-cols-2 gap-4 lg:col-span-2">
           <Stat label="Posted today" value={`${todayClips.length} / 2`} hint={`${posted.length} reels tracked in state`} tone={todayClips.length >= 2 ? "ok" : undefined} />
           <Stat label="Buffer ready" value={data.bufferMissing ? "—" : String(data.buffer.length)} hint={data.bufferMissing ? "Buffer file appears after first 12:00 top-up" : data.buffer[0] ? clipTitle(data.buffer[0]) : "Empty — next top-up 12:00 IST"} tone={data.buffer.length > 0 ? "ok" : "warn"} />
-          <Stat label="Pending submissions" value={String(pending)} hint={pending ? "Posted reels not yet credited — auto-retry runs each slot" : "Everything submitted"} tone={pending ? "warn" : "ok"} />
+          <Stat label="Actionable submissions" value={String(subCounts.actionable)} hint={`Auto-retrying newest-first · ${subCounts.manual} manual · ${subCounts.expired} expired · ${subCounts.submitted} submitted`} tone={subCounts.actionable ? "warn" : deadBacklog ? undefined : "ok"} />
           <Stat label="IG token" value={tokenDays === null ? "—" : `${tokenDays}d left`} hint={tokenDays === null ? "Expiry tracking starts at first health check" : tokenDays < 14 ? "Auto-refresh will trigger" : "Healthy"} tone={tokenDays === null ? undefined : tokenDays < 7 ? "bad" : tokenDays < 14 ? "warn" : "ok"} />
         </div>
       </div>
@@ -86,7 +87,7 @@ export default async function HomePage() {
                 {latest.campaign_title ?? latest.campaign_id ?? "Campaign"} · {latest.date ?? ""} · {timeAgo(latest.timestamp)}
               </p>
               <div className="mt-3 flex flex-wrap items-center gap-3">
-                <SubmittedBadge submitted={latest.submitted} status={latest.submission_status} />
+                <SubmittedBadge submitted={latest.submitted} status={submissionStatus(latest)} />
                 {latest.reel_permalink && (
                   <a href={latest.reel_permalink} target="_blank" rel="noopener noreferrer" className="rounded-lg bg-primary px-3 py-2 text-sm font-semibold text-primary-foreground">
                     Open on Instagram

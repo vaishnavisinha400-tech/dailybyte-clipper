@@ -15,18 +15,22 @@ def test_submit_clip_posts_to_campaign_endpoint(monkeypatch):
 
     class Resp:
         status_code = 200
+        url = "https://example.test/api/campaigns/camp1/submissions"
+        text = '{"ok": true}'
         headers = {"content-type": "application/json"}
         def raise_for_status(self): pass
         def json(self): return {"ok": True}
 
-    def fake_post(url, json=None, timeout=None):
-        seen.update(url=url, json=json)
+    def fake_post(url, json=None, timeout=None, headers=None):
+        seen.update(url=url, json=json, headers=headers)
         return Resp()
 
     monkeypatch.setattr(c.session, "post", fake_post)
     assert c.submit_clip("camp1", "https://instagram.com/reel/x") is True
     assert seen["url"].endswith("/api/campaigns/camp1/submissions")
     assert seen["json"] == {"platform": "instagram", "url": "https://instagram.com/reel/x"}
+    assert seen["headers"]["Origin"] == "https://example.test"
+    assert seen["headers"]["Referer"] == "https://example.test/c/campaigns/camp1"
 
 
 def test_drive_pool_dedupe_filter():

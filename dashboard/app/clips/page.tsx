@@ -1,6 +1,6 @@
 import { io } from "next/cache";
 import { loadCommandData } from "@/lib/server/github-data";
-import { clipTitle } from "@/lib/command-utils";
+import { clipTitle, submissionCounts, submissionStatus } from "@/lib/command-utils";
 import { ClipsList, type ClipRow } from "@/components/command/ClipsList";
 import { SectionTitle } from "@/components/command/server-ui";
 
@@ -20,12 +20,13 @@ export default async function ClipsPage() {
       date: c.date ?? "",
       permalink: c.reel_permalink,
       submitted: c.submitted,
-      status: c.submission_status,
+      status: submissionStatus(c),
+      attempts: c.submit_attempts,
       views: c.reel_permalink ? viewsByPermalink.get(c.reel_permalink) : undefined,
     }));
   return (
     <div>
-      <SectionTitle title="Clips" sub="Every posted reel, newest first. Pending means posted but not yet credited to its campaign." />
+      <SectionTitle title="Clips" sub={`Every posted reel, newest first. ${submissionCounts(data.state?.posted_clips ?? []).actionable} actionable (auto-retrying), ${submissionCounts(data.state?.posted_clips ?? []).manual} manual, ${submissionCounts(data.state?.posted_clips ?? []).expired} expired, ${submissionCounts(data.state?.posted_clips ?? []).submitted} submitted. Unsubmitted is not "awaiting crediting" — it was never accepted by Content Rewards yet.`} />
       <ClipsList rows={rows} />
     </div>
   );

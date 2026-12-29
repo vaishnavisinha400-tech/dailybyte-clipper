@@ -52,3 +52,71 @@ export function daysFrom(iso: string, refIso: string): number {
 export function clipTitle(c: { hook_title?: string; title?: string; campaign_title?: string; campaign_id?: string }): string {
   return c.hook_title || c.title || c.campaign_title || c.campaign_id || "Untitled clip";
 }
+
+/**
+ * Derived Content Rewards submission state — mirrors
+ * cloud_clipper/state.py::submission_status exactly.
+ * "actionable" is the only auto-retry bucket (real CR UUID, <=7 days,
+ * attempts <5). "manual" needs a human; "expired" is dead backlog.
+ * Neither counts as actionable pending.
+ */
+export type SubmissionStatus = "submitted" | "actionable" | "manual" | "expired";
+
+export interface SubmissionClip {
+  submitted?: boolean;
+  submission_status?: string;
+  reel_permalink?: string;
+  timestamp?: string;
+  campaign_id?: string;
+  cr_campaign_id?: string;
+  submit_attempts?: number;
+}
+
+const CR_UUID_RE =
+  /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+
+export function submissionStatus(
+  clip: SubmissionClip,
+  now: Date = new Date()
+): SubmissionStatus {
+  const explicit = (clip.submission_status ?? "").trim().toLowerCase();
+  if (clip.submitted || explicit === "submitted" || explicit === "manual_submitted")
+    return "submitted";
+  if (explicit === "manual" || explicit === "expired") return explicit;
+  if (!clip.reel_permalink) return "manual";
+  const ts = clip.timestamp ? new Date(clip.timestamp).getTime() : NaN;
+  if (Number.isNaN(ts)) return "manual";
+  if (ts < now.getTime() - 7 * 86400000) return "expired";
+  const crId = clip.cr_campaign_id || clip.campaign_id || "";
+  if (!CR_UUID_RE.test(crId)) return "manual";
+  if ((clip.submit_attempts ?? 0) >= 5) return "manual";
+  return "actionable";
+}
+
+export function submissionCounts(
+  clips: SubmissionClip[],
+  now: Date = new Date()
+): Record<SubmissionStatus, number> {
+  const counts: Record<SubmissionStatus, number> = {
+    submitted: 0,
+    actionable: 0,
+    manual: 0,
+    expired: 0,
+  };
+  for (const clip of clips) counts[submissionStatus(clip, now)] += 1;
+  return counts;
+}
+
+export const SUBMISSION_LABELS: Record<SubmissionStatus, string> = {
+  submitted: "Submitted",
+  actionable: "Actionable",
+  manual: "Manual",
+  expired: "Expired",
+};
+
+export const SUBMISSION_HINTS: Record<SubmissionStatus, string> = {
+  submitted: "Accepted by Content Rewards",
+  actionable: "Auto-retrying newest-first each slot",
+  manual: "Needs manual submission in Content Rewards",
+  expired: "Older than 7 days — dead backlog, not auto-retried",
+};

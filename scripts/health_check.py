@@ -43,6 +43,7 @@ def main() -> int:
     )
     has_cr = bool(config.content_rewards_cookie or config.content_rewards_bearer)
     fetch = None
+    source = None
     if has_cr:
         client = ContentRewardsClient(
             config.content_rewards_base_url,
@@ -52,7 +53,10 @@ def main() -> int:
             submit_endpoint=config.content_rewards_submit_endpoint,
         )
         fetch = client.fetch_active_campaigns
-    results += check_content_rewards(has_credentials=has_cr, fetch_campaigns=fetch)
+        source = lambda: client.last_campaigns_source  # noqa: E731
+    results += check_content_rewards(
+        has_credentials=has_cr, fetch_campaigns=fetch, campaigns_source=source
+    )
 
     # Session keep-alive + rotation: daily use keeps sliding-expiry sessions
     # alive; rotated cookies are written back to GitHub secrets so the next

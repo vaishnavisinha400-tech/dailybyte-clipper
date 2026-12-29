@@ -53,6 +53,10 @@ export interface PostedClip {
   reel_permalink?: string;
   submitted?: boolean;
   submission_status?: string;
+  cr_campaign_id?: string;
+  submit_attempts?: number;
+  last_submit_error?: string;
+  last_submit_attempt_at?: string;
   hook_title?: string;
   title?: string;
   slot?: string;

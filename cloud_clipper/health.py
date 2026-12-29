@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from cloud_clipper.ig_token import check_token_valid, days_until_expiry, load_token_state
+from cloud_clipper.state import submission_counts
 
 
 @dataclass
@@ -63,6 +64,7 @@ def check_content_rewards(
     *,
     has_credentials: bool,
     fetch_campaigns: Callable[[], list[Any]] | None,
+    campaigns_source: Callable[[], str] | str | None = None,
 ) -> list[CheckResult]:
     if not has_credentials:
         return [
@@ -82,6 +84,20 @@ def check_content_rewards(
                 "content_rewards",
                 "critical",
                 f"Content Rewards session check failed ({type(exc).__name__}); refresh cookie/session",
+            )
+        ]
+    source = campaigns_source() if callable(campaigns_source) else campaigns_source
+    if source and source != "live":
+        # Local campaigns.json substituted after endpoint 404s proves
+        # nothing about the session or the submit route. Never call it valid.
+        return [
+            CheckResult(
+                "content_rewards",
+                "warn",
+                "Content Rewards campaigns endpoint returned 404; using local "
+                "campaigns.json fallback. Session and submission endpoint are "
+                "UNPROVEN — capture the real API request and set "
+                "CONTENT_REWARDS_CAMPAIGNS_ENDPOINT / CONTENT_REWARDS_SUBMIT_ENDPOINT",
             )
         ]
     active = [c for c in campaigns if getattr(c, "status", "active") == "active"]
@@ -148,7 +164,9 @@ def check_campaigns_file(
     return results
 
 
-def check_state_file(path: str | Path = "data/state.json") -> list[CheckResult]:
+def check_state_file(
+    path: str | Path = "data/state.json", *, now: datetime | None = None
+) -> list[CheckResult]:
     p = Path(path)
     if not p.exists():
         return [CheckResult("state_file", "warn", f"{path} missing; dedupe history unavailable")]
@@ -156,30 +174,30 @@ def check_state_file(path: str | Path = "data/state.json") -> list[CheckResult]:
         data = json.loads(p.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, OSError) as exc:
         return [CheckResult("state_file", "critical", f"{path} corrupt ({type(exc).__name__}); dedupe at risk")]
-    from datetime import timedelta
-
-    cutoff = datetime.now(timezone.utc) - timedelta(days=7)
-    pending = []
-    for c in data.get("posted_clips", []):
-        if not (isinstance(c, dict) and not c.get("submitted") and c.get("reel_permalink")):
-            continue
-        try:
-            ts = datetime.fromisoformat(str(c.get("timestamp", "")))
-        except ValueError:
-            continue
-        if ts.tzinfo is None:
-            ts = ts.replace(tzinfo=timezone.utc)
-        if ts >= cutoff:
-            pending.append(c)
-    if pending:
+    counts = submission_counts(list(data.get("posted_clips", [])), now=now)
+    dead = counts["manual"] + counts["expired"]
+    detail = (
+        f"{counts['actionable']} actionable, {counts['manual']} manual, "
+        f"{counts['expired']} expired, {counts['submitted']} submitted"
+    )
+    if counts["actionable"]:
         return [
             CheckResult(
                 "state_file",
                 "warn",
-                f"{len(pending)} recent posted clip(s) awaiting Content Rewards submission",
+                f"Content Rewards submissions: {detail}. Actionable clips "
+                "auto-retry newest-first each posting slot; manual/expired "
+                "backlog is not auto-retried",
             )
         ]
-    return [CheckResult("state_file", "ok", "Pipeline state readable; no pending submissions")]
+    return [
+        CheckResult(
+            "state_file",
+            "ok",
+            f"Pipeline state readable; no actionable pending submissions ({detail})"
+            + (f"; {dead} dead-backlog clip(s) need manual review only" if dead else ""),
+        )
+    ]
 
 
 def summarize(results: list[CheckResult]) -> tuple[int, str]:

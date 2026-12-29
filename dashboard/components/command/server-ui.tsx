@@ -32,12 +32,25 @@ export function EmptyState({ title, body }: { title: string; body: string }) {
 }
 export function SubmittedBadge({ submitted, status }: { submitted?: boolean; status?: string }) {
   const s = (status || "").toLowerCase();
-  const label = s === "rejected" ? "Rejected" : submitted ? "Submitted" : "Pending";
+  const label =
+    s === "rejected" ? "Rejected"
+    : submitted || s === "submitted" ? "Submitted"
+    : s === "actionable" ? "Actionable"
+    : s === "manual" ? "Manual"
+    : s === "expired" ? "Expired"
+    : "Unsubmitted";
   const cls =
     label === "Submitted"
       ? "bg-success/15 text-success"
       : label === "Rejected"
         ? "bg-destructive/15 text-destructive"
-        : "bg-warning/15 text-warning";
-  return <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold ${cls}`}>{label === "Submitted" ? "✓ " : ""}{label}</span>;
+        : label === "Actionable"
+          ? "bg-warning/15 text-warning"
+          : "bg-secondary text-muted";
+  const title =
+    label === "Actionable" ? "Auto-retrying newest-first each slot"
+    : label === "Manual" ? "Needs manual submission in Content Rewards"
+    : label === "Expired" ? "Older than 7 days — dead backlog, not auto-retried"
+    : undefined;
+  return <span title={title} className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold ${cls}`}>{label === "Submitted" ? "✓ " : ""}{label}</span>;
 }

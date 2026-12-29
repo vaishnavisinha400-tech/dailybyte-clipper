@@ -17,6 +17,14 @@ class SessionValidationError(RuntimeError):
     """Raised when session validation fails (expired, invalid, etc.)."""
 
 
+class SessionUnconfirmedError(SessionValidationError):
+    """Probe endpoint 404'd: session neither proven valid nor expired.
+
+    Callers should proceed with the configured cookie and rely on the
+    actual submit response classification, without claiming validation.
+    """
+
+
 class AuthenticationBlockedError(RuntimeError):
     """Raised when automated login is blocked (CAPTCHA, 2FA, OAuth, etc.)."""
 
@@ -124,27 +132,40 @@ class ContentRewardsAuthManager:
             SessionValidationError: If session is invalid and cannot be refreshed
             AuthenticationBlockedError: If login is blocked by CAPTCHA/2FA/OAuth
         """
+        unconfirmed = False
         # Try 1: Load saved session state
         session = await self._try_load_saved_state()
         if session:
-            if await self._validate_session(session):
+            verdict = await self._validate_session(session)
+            if verdict is True:
                 logger.info("Using saved session state")
                 return session
-            logger.info("Saved session state invalid, will re-authenticate")
+            unconfirmed = unconfirmed or verdict is None
+            logger.info("Saved session state not validated, will try cookie secret")
 
         # Try 2: Fallback to cookie secret
         if self.cookie_secret:
             session = self._session_from_cookie_secret()
-            if session and await self._validate_session(session):
-                logger.info("Using CONTENT_REWARDS_COOKIE secret")
-                await self._save_state(session.storage_state)
-                return session
-            logger.info("CONTENT_REWARDS_COOKIE secret invalid or expired")
+            if session:
+                verdict = await self._validate_session(session)
+                if verdict is True:
+                    logger.info("Using CONTENT_REWARDS_COOKIE secret")
+                    await self._save_state(session.storage_state)
+                    return session
+                unconfirmed = unconfirmed or verdict is None
+            logger.info("CONTENT_REWARDS_COOKIE secret not validated")
 
         # Try 3: Re-authenticate via Playwright
         # Content Rewards is passwordless (6-digit OTP / Google OAuth).
         # If no saved state and no cookie, we simply cannot authenticate
         # automatically — the user must manually log in and update secrets.
+        if unconfirmed:
+            raise SessionUnconfirmedError(
+                "Content Rewards session UNCONFIRMED: probe endpoint returned "
+                "404, so the session is neither proven valid nor expired. "
+                "Capture the real API request and set "
+                "CONTENT_REWARDS_CAMPAIGNS_ENDPOINT / CONTENT_REWARDS_SUBMIT_ENDPOINT."
+            )
         raise SessionValidationError(
             "No valid session found. Content Rewards is passwordless; "
             "ensure CONTENT_REWARDS_COOKIE is set or a saved state file exists. "
@@ -214,19 +235,40 @@ class ContentRewardsAuthManager:
         return cookies
 
     def _build_headers_from_cookies(self, cookies: list[dict[str, Any]]) -> dict[str, str]:
-        """Build Cookie header from cookie list."""
-        cookie_parts = [f"{c['name']}={c['value']}" for c in cookies if c.get("name") and c.get("value")]
+        """Build Cookie header from storage-state cookies.
+
+        Only unexpired contentrewards.com cookies are sent, de-duplicated
+        by name (last wins). Sending every stored cookie regardless of
+        domain/expiry can shadow the live session cookie with a stale
+        duplicate — a GET probe may tolerate it while submit auth fails.
+        """
+        import time
+
+        now = time.time()
+        by_name: dict[str, str] = {}
+        for c in cookies or []:
+            name, value = c.get("name"), c.get("value")
+            if not name or not value:
+                continue
+            domain = str(c.get("domain") or "").lstrip(".").lower()
+            if domain and not (
+                domain == "contentrewards.com" or domain.endswith(".contentrewards.com")
+            ):
+                continue
+            expires = c.get("expires")
+            if isinstance(expires, (int, float)) and 0 < expires <= now:
+                continue
+            by_name[str(name)] = str(value)
+        cookie_parts = [f"{name}={value}" for name, value in by_name.items()]
         return {"Cookie": "; ".join(cookie_parts)} if cookie_parts else {}
 
-    async def _validate_session(self, session: SessionData) -> bool:
+    async def _validate_session(self, session: SessionData) -> bool | None:
         """Validate session against Content Rewards API.
 
-        Properly detects:
-        - HTTP 200 with JSON content-type → valid session
-        - HTTP 401/403 → expired/invalid session
-        - HTTP 404 → endpoint path issue, not session expiry (if we have cookies/state)
-        - HTML response (non-JSON) → redirect to login, treat as unauthenticated
-        - Any other status → invalid session
+        Returns True only on HTTP 200 JSON. False on 401/403 or login HTML.
+        None when the probe endpoint 404s — that proves the guessed route
+        is wrong, not that the session is valid (the old behaviour logged
+        "session validated successfully" on a 404, masking the real bug).
         """
         try:
             import httpx
@@ -256,14 +298,12 @@ class ContentRewardsAuthManager:
                     )
                     return False
                 elif resp.status_code == 404:
-                    # 404 on a guessed probe endpoint is not a session expiry signal
-                    # if we have real cookies/state, don't immediately reject; allow
-                    # the caller to proceed with the session. If no cookies/state, still fail.
                     logger.warning(
-                        "Session validation returned HTTP 404 for %s — treating as endpoint unconfirmed, not expired",
+                        "Session validation returned HTTP 404 for %s — endpoint "
+                        "unconfirmed; session is NOT validated",
                         self.validate_endpoint,
                     )
-                    return bool(session.cookies or session.storage_state.get("cookies"))
+                    return None
                 else:
                     logger.warning(
                         "Session validation returned HTTP %d for %s", resp.status_code, self.validate_endpoint
@@ -271,7 +311,7 @@ class ContentRewardsAuthManager:
                     return False
         except Exception as e:
             logger.warning("Session validation error: %s", e)
-            return False
+            return None
 
     async def _save_state(self, storage_state: dict[str, Any]) -> None:
         """Save storage state to file."""
