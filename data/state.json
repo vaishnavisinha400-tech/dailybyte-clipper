@@ -6,7 +6,8 @@
     "01a26040-27f8-788a-b717-6ec71c134778",
     "1MKAMLfda0M1iYhn7zENxZK5WBUGcy70Y",
     "1q1LbahunCnRmV3jv5v1CmPoSG_KPD8LN",
-    "1h3OPTAf1iPTrNbYm1YzkMsQufgPHjAmZ"
+    "1h3OPTAf1iPTrNbYm1YzkMsQufgPHjAmZ",
+    "1nWGojbjNa_kvdFsROMPCT28G6B342YP7"
   ],
   "posted_clips": [
     {
@@ -97,7 +98,8 @@
         "shares": null,
         "saves": null,
         "avg_watch_sec": null
-      }
+      },
+      "submit_attempts": 1
     },
     {
       "date": "2026-12-23",
@@ -115,7 +117,8 @@
         "shares": null,
         "saves": null,
         "avg_watch_sec": null
-      }
+      },
+      "submit_attempts": 1
     },
     {
       "date": "2026-12-24",
@@ -197,6 +200,24 @@
       "campaign_title": "Mon/Tue/Wed 10pm Campaign",
       "reel_permalink": "https://www.instagram.com/reel/Dhe-FslKWE5/",
       "submitted": false
+    },
+    {
+      "date": "2026-12-29",
+      "timestamp": "2026-12-29T00:47:07.168534+00:00",
+      "source_id": "1nWGojbjNa_kvdFsROMPCT28G6B342YP7",
+      "campaign_id": "mon-tue-wed-10pm-campaign",
+      "campaign_title": "Mon/Tue/Wed 10pm Campaign",
+      "reel_permalink": "https://www.instagram.com/reel/Dhg0prmT8Yk/",
+      "submitted": false,
+      "slot_key": "2026-12-29T18:00IST:mon-tue-wed-10pm-campaign",
+      "cr_campaign_id": "d71362ee-26cf-40a1-9a83-ab526625d197",
+      "submit_attempts": 1,
+      "hook_title": "3K\u20ac par jour en E-com ! \ud83d\ude80",
+      "clip_duration_sec": 60.0,
+      "slot_label": "18:00",
+      "media_id": "18029055377951514",
+      "phash": 1085102656978891296,
+      "youtube_video_id": ""
     }
   ],
   "daily_post_counts": {
@@ -207,6 +228,19 @@
     "2026-12-25": 2,
     "2026-12-26": 2,
     "2026-12-27": 2,
-    "2026-12-28": 1
-  }
+    "2026-12-28": 1,
+    "2026-12-29": 1
+  },
+  "slot_ledger": {
+    "2026-12-29T18:00IST:mon-tue-wed-10pm-campaign": {
+      "status": "published",
+      "campaign_id": "mon-tue-wed-10pm-campaign",
+      "reel_permalink": "https://www.instagram.com/reel/Dhg0prmT8Yk/",
+      "submitted": false,
+      "updated_at": "2026-12-29T00:47:07.168556+00:00"
+    }
+  },
+  "clip_hashes": [
+    1085102656978891296
+  ]
 }
