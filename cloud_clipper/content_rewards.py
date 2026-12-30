@@ -266,13 +266,10 @@ def _schedule_sort_key(
 
     Higher tuple values sort first (used with reverse=True).
 
-    Rotation rule: a campaign with 0 posts today outranks a second post
-    from a campaign that already posted today, so the 18:00 and 22:00
-    slots use different campaigns whenever another eligible campaign
-    exists that day. Day matching outranks rotation, so an off-day
-    campaign never steals a slot from an on-day one. This is ranking
-    only, never filtering: if a single campaign is eligible it can
-    still post twice.
+    This key is only the fallback ordering (e.g. Sunday, when no
+    campaign matches the weekday). Normal alternate-days rotation is
+    applied in select_campaigns_for_run and ignores posts_today, so
+    both daily slots keep the same campaign.
     """
     ref_now = now or datetime.now(timezone.utc)
     tz = _resolve_tz(campaign.timezone_name)
@@ -302,6 +299,50 @@ def _schedule_sort_key(
         campaign.rpm_usd,
         campaign.remaining_budget_usd,
     )
+
+
+def _order_alternate_days(
+    campaigns: list[Campaign], *, now: datetime | None = None
+) -> list[Campaign]:
+    """Order eligible campaigns for Vishu's alternate-days rotation.
+
+    One campaign serves both the 18:00 and 22:00 slots on a given day;
+    the next day switches to the next eligible campaign. The pick is
+    deterministic from the local date ordinal over the eligible list
+    (stable campaign-id order, independent of posts_today), so both slots independently compute the
+    same campaign and posts_today never causes a mid-day switch.
+
+    Eligible here means schedule-enabled with an explicit weekday
+    schedule matching today; budget/Instagram/source filtering has
+    Campaigns without a weekday schedule keep their incoming order.
+    already happened in select_campaigns_for_run. Remaining campaigns
+    stay after the rotated pool as download-failure fallbacks. If no
+    campaign matches today (e.g. Sunday in campaigns.json), the
+    incoming schedule-fit ordering is kept unchanged as fallback.
+    """
+    if not campaigns:
+        return campaigns
+    ref_now = now or datetime.now(timezone.utc)
+    tz = _resolve_tz(campaigns[0].timezone_name)
+    local_now = (
+        ref_now.astimezone(tz)
+        if ref_now.tzinfo
+        else ref_now.replace(tzinfo=timezone.utc).astimezone(tz)
+    )
+    pool = [
+        c
+        for c in campaigns
+        if c.schedule_enabled
+        and c.days_of_week
+        and local_now.isoweekday() in c.days_of_week
+    ]
+    if not pool:
+        return campaigns
+    pool = sorted(pool, key=lambda c: c.id)
+    start = local_now.date().toordinal() % len(pool)
+    rotated = pool[start:] + pool[:start]
+    rest = [c for c in campaigns if c not in pool]
+    return rotated + rest
 
 
 def select_campaigns_for_run(
@@ -364,7 +405,11 @@ def select_campaigns_for_run(
                 logger.info("Filled missing source URLs for campaign %s from configuration", candidate.title)
             eligible.append((candidate, "live"))
         if eligible:
-            return eligible
+            ordered_campaigns = _order_alternate_days(
+                [c for c, _ in eligible], now=now
+            )
+            source_by_id = {id(c): src for c, src in eligible}
+            return [(c, source_by_id[id(c)]) for c in ordered_campaigns]
         return []
 
     if not fallback_enabled:
