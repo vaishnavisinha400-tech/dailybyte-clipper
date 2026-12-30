@@ -8,7 +8,8 @@
     "1q1LbahunCnRmV3jv5v1CmPoSG_KPD8LN",
     "1h3OPTAf1iPTrNbYm1YzkMsQufgPHjAmZ",
     "1nWGojbjNa_kvdFsROMPCT28G6B342YP7",
-    "171rDq7dfyx9U06jWxawSAeNeZFLQamp9"
+    "171rDq7dfyx9U06jWxawSAeNeZFLQamp9",
+    "1Yeo2aAr7iuLZyZlCgWicmPKFLZk5_Boi"
   ],
   "posted_clips": [
     {
@@ -230,12 +231,36 @@
       "submitted": false,
       "slot_key": "2026-12-29T22:00IST:mon-tue-wed-10pm-campaign",
       "cr_campaign_id": "d71362ee-26cf-40a1-9a83-ab526625d197",
-      "submit_attempts": 1,
+      "submit_attempts": 2,
       "hook_title": "Combien pour s'expatrier avec l'e-commerce ?",
       "clip_duration_sec": 58.0,
       "slot_label": "22:00",
       "media_id": "17965604343274219",
       "phash": 4320724520172829187,
+      "youtube_video_id": "",
+      "last_submit_attempt_at": "2026-12-30T13:21:35.326146+00:00",
+      "last_submit_error": "EndpointNotFoundError: Content Rewards clip submission endpoint not found (HTTP 404, /api/campaigns/d71362ee-26cf-40a1-9a83-ab526625d197/submissions, HTML response). The configured/guessed API route likely does not exist; this is not proof the session expired. Capture the real request from the Conte",
+      "last_submit_alert_day": "2026-12-30"
+    },
+    {
+      "date": "2026-12-30",
+      "timestamp": "2026-12-30T13:24:02.949344+00:00",
+      "source_id": "1Yeo2aAr7iuLZyZlCgWicmPKFLZk5_Boi",
+      "campaign_id": "mon-tue-wed-10pm-campaign",
+      "campaign_title": "Mon/Tue/Wed 10pm Campaign",
+      "reel_permalink": "https://www.instagram.com/reel/DhkwCqCuZGM/",
+      "submitted": false,
+      "slot_key": "2026-12-30T18:00IST:mon-tue-wed-10pm-campaign",
+      "cr_campaign_id": "d71362ee-26cf-40a1-9a83-ab526625d197",
+      "submit_attempts": 1,
+      "submission_status": "actionable",
+      "last_submit_error": "EndpointNotFoundError: Content Rewards clip submission endpoint not found (HTTP 404, /api/campaigns/d71362ee-26cf-40a1-9a83-ab526625d197/submissions, HTML response). The configured/guessed API route likely does not exist; this is not proof the session expired. Capture the real request from the Conte",
+      "last_submit_attempt_at": "2026-12-30T13:24:02.949358+00:00",
+      "hook_title": "Une offre E-com qui change tout !",
+      "clip_duration_sec": 51.3,
+      "slot_label": "18:00",
+      "media_id": "18045340463904728",
+      "phash": 724110455232949734,
       "youtube_video_id": ""
     }
   ],
@@ -248,7 +273,8 @@
     "2026-12-26": 2,
     "2026-12-27": 2,
     "2026-12-28": 1,
-    "2026-12-29": 2
+    "2026-12-29": 2,
+    "2026-12-30": 1
   },
   "slot_ledger": {
     "2026-12-29T18:00IST:mon-tue-wed-10pm-campaign": {
@@ -264,10 +290,18 @@
       "reel_permalink": "https://www.instagram.com/reel/DhinRkQBmtt/",
       "submitted": false,
       "updated_at": "2026-12-29T17:28:59.439295+00:00"
+    },
+    "2026-12-30T18:00IST:mon-tue-wed-10pm-campaign": {
+      "status": "published",
+      "campaign_id": "mon-tue-wed-10pm-campaign",
+      "reel_permalink": "https://www.instagram.com/reel/DhkwCqCuZGM/",
+      "submitted": false,
+      "updated_at": "2026-12-30T13:24:02.949373+00:00"
     }
   },
   "clip_hashes": [
     1085102656978891296,
-    4320724520172829187
+    4320724520172829187,
+    724110455232949734
   ]
 }
