@@ -161,6 +161,28 @@ def _filter_legacy_tjr_urls(urls: list[str] | None, *, fallback_enabled: bool) -
     return filtered
 
 
+def _parse_time_slot_hours(raw_slots: object) -> list[int]:
+    """Parse schedule time_slots into local hours.
+
+    Accepts numbers (18, 18.0) and strings ("18:00", "22:02", "18").
+    Invalid entries are dropped; order is preserved, duplicates removed.
+    """
+    hours: list[int] = []
+    for slot in raw_slots or []:  # type: ignore[union-attr]
+        hour: int | None = None
+        if isinstance(slot, bool):
+            continue
+        if isinstance(slot, (int, float)):
+            hour = int(slot)
+        elif isinstance(slot, str):
+            match = re.fullmatch(r"\s*(\d{1,2})(?::(\d{2}))?\s*", slot)
+            if match and (match.group(2) is None or int(match.group(2)) <= 59):
+                hour = int(match.group(1))
+        if hour is not None and 0 <= hour <= 23 and hour not in hours:
+            hours.append(hour)
+    return hours
+
+
 def _load_fallback_campaigns_from_json(path: Path | None = None) -> list[Campaign]:
     campaigns_path = path or (Path(__file__).resolve().parent.parent / "data" / "campaigns.json")
     try:
@@ -191,7 +213,7 @@ def _load_fallback_campaigns_from_json(path: Path | None = None) -> list[Campaig
         if drive_url and drive_url not in source_urls:
             source_urls.append(drive_url)
         days_of_week = [int(d) for d in (schedule.get("days_of_week") or []) if isinstance(d, (int, float))]
-        time_slots = [int(h) for h in (schedule.get("time_slots") or []) if isinstance(h, (int, float))]
+        time_slots = _parse_time_slot_hours(schedule.get("time_slots"))
         _uuid_re = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
         _cr_match = None
         for _candidate in [str(item.get("brief_url") or ""), str(rules.get("brief_url") or "")] + source_urls:
@@ -243,6 +265,14 @@ def _schedule_sort_key(
     """Rank campaigns by schedule fit, daily quota remaining, and value.
 
     Higher tuple values sort first (used with reverse=True).
+
+    Rotation rule: a campaign with 0 posts today outranks a second post
+    from a campaign that already posted today, so the 18:00 and 22:00
+    slots use different campaigns whenever another eligible campaign
+    exists that day. Day matching outranks rotation, so an off-day
+    campaign never steals a slot from an on-day one. This is ranking
+    only, never filtering: if a single campaign is eligible it can
+    still post twice.
     """
     ref_now = now or datetime.now(timezone.utc)
     tz = _resolve_tz(campaign.timezone_name)
@@ -264,10 +294,10 @@ def _schedule_sort_key(
     enabled_flag = 1 if campaign.schedule_enabled else 0
     return (
         enabled_flag,
-        needs_post_today,
         day_matches,
-        slot_matches,
         unposted_today,
+        needs_post_today,
+        slot_matches,
         slot_proximity,
         campaign.rpm_usd,
         campaign.remaining_budget_usd,
