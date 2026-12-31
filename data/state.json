@@ -10,7 +10,8 @@
     "1nWGojbjNa_kvdFsROMPCT28G6B342YP7",
     "171rDq7dfyx9U06jWxawSAeNeZFLQamp9",
     "1Yeo2aAr7iuLZyZlCgWicmPKFLZk5_Boi",
-    "1ApWeqH8-c3QaefY_Eaj1lNK-rgQcLz0S"
+    "1ApWeqH8-c3QaefY_Eaj1lNK-rgQcLz0S",
+    "1uEwLJH-0bqtrwEOemEFgHRmMuDiXWW0N"
   ],
   "posted_clips": [
     {
@@ -275,15 +276,37 @@
       "submitted": false,
       "slot_key": "2026-12-30T22:00IST:mon-tue-wed-10pm-campaign",
       "cr_campaign_id": "d71362ee-26cf-40a1-9a83-ab526625d197",
-      "submit_attempts": 1,
+      "submit_attempts": 2,
       "submission_status": "actionable",
       "last_submit_error": "EndpointNotFoundError: Content Rewards clip submission endpoint not found (HTTP 404, /api/campaigns/d71362ee-26cf-40a1-9a83-ab526625d197/submissions, HTML response). The configured/guessed API route likely does not exist; this is not proof the session expired. Capture the real request from the Conte",
-      "last_submit_attempt_at": "2026-12-30T17:27:31.959776+00:00",
+      "last_submit_attempt_at": "2026-12-31T13:21:24.726225+00:00",
       "hook_title": "10 000\u20ac de modifs sur la Corvette",
       "clip_duration_sec": 60.0,
       "slot_label": "22:00",
       "media_id": "18104797481551282",
       "phash": 18221590973577035776,
+      "youtube_video_id": "",
+      "last_submit_alert_day": "2026-12-31"
+    },
+    {
+      "date": "2026-12-31",
+      "timestamp": "2026-12-31T13:25:20.090222+00:00",
+      "source_id": "1uEwLJH-0bqtrwEOemEFgHRmMuDiXWW0N",
+      "campaign_id": "thu-fri-sat-6pm-campaign",
+      "campaign_title": "Thu/Fri/Sat 6pm Campaign",
+      "reel_permalink": "https://www.instagram.com/reel/DhnU-uRuglS/",
+      "submitted": false,
+      "slot_key": "2026-12-31T18:00IST:thu-fri-sat-6pm-campaign",
+      "cr_campaign_id": "f85b41dd-a240-403a-847f-e50d83133d31",
+      "submit_attempts": 1,
+      "submission_status": "actionable",
+      "last_submit_error": "EndpointNotFoundError: Content Rewards clip submission endpoint not found (HTTP 404, /api/campaigns/f85b41dd-a240-403a-847f-e50d83133d31/submissions, HTML response). The configured/guessed API route likely does not exist; this is not proof the session expired. Capture the real request from the Conte",
+      "last_submit_attempt_at": "2026-12-31T13:25:20.090237+00:00",
+      "hook_title": "Boostez vos ventes avec @thedailybyte__",
+      "clip_duration_sec": 30.0,
+      "slot_label": "18:00",
+      "media_id": "18382967017246045",
+      "phash": 16355427209705332305,
       "youtube_video_id": ""
     }
   ],
@@ -297,7 +320,8 @@
     "2026-12-27": 2,
     "2026-12-28": 1,
     "2026-12-29": 2,
-    "2026-12-30": 2
+    "2026-12-30": 2,
+    "2026-12-31": 1
   },
   "slot_ledger": {
     "2026-12-29T18:00IST:mon-tue-wed-10pm-campaign": {
@@ -327,12 +351,20 @@
       "reel_permalink": "https://www.instagram.com/reel/DhlL7AxIxgA/",
       "submitted": false,
       "updated_at": "2026-12-30T17:27:31.959789+00:00"
+    },
+    "2026-12-31T18:00IST:thu-fri-sat-6pm-campaign": {
+      "status": "published",
+      "campaign_id": "thu-fri-sat-6pm-campaign",
+      "reel_permalink": "https://www.instagram.com/reel/DhnU-uRuglS/",
+      "submitted": false,
+      "updated_at": "2026-12-31T13:25:20.090250+00:00"
     }
   },
   "clip_hashes": [
     1085102656978891296,
     4320724520172829187,
     724110455232949734,
-    18221590973577035776
+    18221590973577035776,
+    16355427209705332305
   ]
 }
